@@ -18,7 +18,7 @@ SU_USER, SU_PHONE, SU_EMAIL, SU_PASS = 4, 5, 6, 7
 SU_ORG, SU_GST, SU_GSTIN = 8, 9, 10
 SU_STATE = 11
 SU_CITY = 12
-NC_NAME, NC_PHONE, NC_TYPE, NC_GST, NC_GSTIN = 20, 21, 22, 23, 24
+NC_NAME, NC_PHONE, NC_TYPE = 20, 21, 22
 TR_INPUT, TR_MISSING, TR_STOCK_CONFIRM = 30, 31, 32
 TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
@@ -264,13 +264,23 @@ async def nc_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return NC_NAME
 
 async def nc_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["nc_name"] = update.message.text.strip()
+    name = update.message.text.strip()
     username = get_user(context)
-    await send(update, db.msg(username, "enter_customer_phone"))
+
+    customers = db.list_customers(username)
+    if any(c["name"].lower() == name.lower() for c in customers):
+        await send(update, "Name already exists. Please add a suffix (e.g. mechanic) to make it unique:")
+        return NC_NAME
+
+    context.user_data["nc_name"] = name
+    await send(update, db.msg(username, "enter_customer_phone") + " (type 'none' if you don't want to provide one)")
     return NC_PHONE
 
 async def nc_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["nc_phone"] = update.message.text.strip()
+    phone = update.message.text.strip()
+    if phone.lower() == 'none':
+        phone = ""
+    context.user_data["nc_phone"] = phone
     username = get_user(context)
     await send(update, db.msg(username, "buyer_or_seller"),
                [[db.msg(username, "buyer"), db.msg(username, "seller")]])
@@ -287,29 +297,12 @@ async def nc_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send(update, db.msg(username, "invalid_type"),
                    [[db.msg(username, "buyer"), db.msg(username, "seller")]])
         return NC_TYPE
-    await send(update, db.msg(username, "gst_registered"), [["Yes", "No"]])
-    return NC_GST
 
-async def nc_gst(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    username = get_user(context)
-    if update.message.text.strip().lower() == "yes":
-        await send(update, db.msg(username, "enter_gstin"))
-        return NC_GSTIN
     cid = db.add_customer(username, context.user_data["nc_name"],
                           context.user_data["nc_phone"], context.user_data["nc_type"], "")
-    await send(update, db.msg(username, "customer_added", cid=cid))
+    await send(update, "Saved!")
     await show_main_menu(update, context)
     return ConversationHandler.END
-
-async def nc_gstin(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    username = get_user(context)
-    cid = db.add_customer(username, context.user_data["nc_name"],
-                          context.user_data["nc_phone"], context.user_data["nc_type"],
-                          update.message.text.strip())
-    await send(update, db.msg(username, "customer_added", cid=cid))
-    await show_main_menu(update, context)
-    return ConversationHandler.END
-
 
 # ── List Customers ────────────────────────────────────────────────────────────
 
@@ -740,8 +733,6 @@ def main():
             NC_NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_name)],
             NC_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_phone)],
             NC_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_type)],
-            NC_GST:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_gst)],
-            NC_GSTIN: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_gstin)],
         },
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
