@@ -1,0 +1,20 @@
+{
+  "expense_keywords": {
+    "transport":    ["petrol", "diesel", "fuel", "auto", "rickshaw", "cab", "uber", "ola", "bus", "train", "travel"],
+    "food":         ["food", "lunch", "dinner", "breakfast", "chai", "tea", "snacks", "meal", "restaurant"],
+    "office":       ["stationery", "paper", "pen", "printer", "ink", "office", "supplies"],
+    "utilities":    ["electricity", "bijli", "current bill", "light bill", "water", "internet", "wifi", "mobile", "recharge", "phone", "gas"],
+    "rent":         ["rent", "bhada", "lease"],
+    "salary":       ["salary", "wages", "staff", "employee", "labour", "labor"],
+    "marketing":    ["ads", "advertisement", "marketing", "promotion", "banner"],
+    "maintenance":  ["repair", "maintenance", "service", "fix", "cleaning"],
+    "purchases":    ["purchase", "stock", "inventory", "material", "goods", "bought", "kharidi", "maal"]
+  },
+  "income_keywords": {
+    "sales":        ["sale", "sold", "becha", "payment received", "received", "income", "revenue", "mila"],
+    "service":      ["service charge", "consulting", "fees", "commission"],
+    "interest":     ["interest", "bank interest"],
+    "other":        ["refund", "return", "misc"]
+  },
+  "ignore_words":   ["aaj", "today", "kal", "yesterday", "is", "the", "a", "an", "for", "on", "in", "ka", "ki", "ke", "mein", "ne", "ko", "se", "ka", "wala"]
+}
