@@ -430,6 +430,13 @@ def find_customer_by_name(username: str, name: str) -> dict | None:
         row = c.fetchone()
         return dict(row) if row else None
 
+def find_customer_by_exact_name(username: str, name: str) -> dict | None:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT id, name, phone, type, gstin, balance, created_at FROM customers WHERE username = ? AND LOWER(name) = ?", (username, name.lower()))
+        row = c.fetchone()
+        return dict(row) if row else None
+
 
 # ── Transactions ──────────────────────────────────────────────────────────────
 
