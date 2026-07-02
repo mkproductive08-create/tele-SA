@@ -46,7 +46,32 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
     org      = db.get_org(username)
     name     = org["name"] or username
-    await send(update, db.msg(username, "main_menu", name=name))
+
+    menu_text = db.msg(username, "main_menu", name=name)
+    lines = menu_text.split('\n')
+
+    header = []
+    keyboard = []
+    current_row = []
+
+    for line in lines:
+        if line.strip().startswith('/'):
+            btn_text = " ".join(line.strip().split())
+            current_row.append(btn_text)
+            if len(current_row) == 2:
+                keyboard.append(current_row)
+                current_row = []
+        else:
+            if not keyboard:  # Only add to header before we hit the buttons
+                header.append(line)
+
+    if current_row:
+        keyboard.append(current_row)
+
+    # fallback if header is empty somehow
+    header_text = "\n".join(header) if header else "📒 *" + name + "*"
+
+    await send(update, header_text, keyboard=keyboard)
 
 def auth_required(func):
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -633,7 +658,12 @@ async def report(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @auth_required
 async def ledger(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
-    parts    = update.message.text.split(maxsplit=1)
+
+    text = update.message.text
+    if "—" in text:
+        text = text.split("—")[0].strip()
+
+    parts = text.split(maxsplit=1)
     if len(parts) < 2:
         await send(update, "Usage: /ledger <customer name>")
         return
@@ -724,7 +754,10 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("settings", settings_start)],
+        entry_points=[
+            CommandHandler("settings", settings_start),
+            MessageHandler(filters.Regex(r"^/settings(\s|$)"), settings_start)
+        ],
         states={
             ST_NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, st_name)],
             ST_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_phone)],
@@ -735,7 +768,10 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("newcustomer", nc_start)],
+        entry_points=[
+            CommandHandler("newcustomer", nc_start),
+            MessageHandler(filters.Regex(r"^/newcustomer(\s|$)"), nc_start)
+        ],
         states={
             NC_NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_name)],
             NC_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_phone)],
@@ -746,7 +782,10 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("transaction", tr_start)],
+        entry_points=[
+            CommandHandler("transaction", tr_start),
+            MessageHandler(filters.Regex(r"^/transaction(\s|$)"), tr_start)
+        ],
         states={
             TR_INPUT:             [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_input)],
             TR_MISSING:           [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_missing)],
@@ -758,7 +797,10 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("inventory", inventory_start)],
+        entry_points=[
+            CommandHandler("inventory", inventory_start),
+            MessageHandler(filters.Regex(r"^/inventory(\s|$)"), inventory_start)
+        ],
         states={
             INV_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_choice)],
             INV_NAME:   [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_name)],
@@ -768,7 +810,10 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("settle", settle_start)],
+        entry_points=[
+            CommandHandler("settle", settle_start),
+            MessageHandler(filters.Regex(r"^/settle(\s|$)"), settle_start)
+        ],
         states={
             SETTLE_ID: [MessageHandler(filters.TEXT & ~filters.COMMAND, settle_id)],
         },
@@ -776,10 +821,19 @@ def main():
     ))
 
     app.add_handler(CommandHandler("customers",   list_customers))
+    app.add_handler(MessageHandler(filters.Regex(r"^/customers(\s|$)"), list_customers))
+
     app.add_handler(CommandHandler("report",      report))
+    app.add_handler(MessageHandler(filters.Regex(r"^/report(\s|$)"), report))
+
     app.add_handler(CommandHandler("ledger",      ledger))
+    app.add_handler(MessageHandler(filters.Regex(r"^/ledger(\s|$)"), ledger))
+
     app.add_handler(CommandHandler("udhaar",      udhaar))
+    app.add_handler(MessageHandler(filters.Regex(r"^/udhaar(\s|$)"), udhaar))
+
     app.add_handler(CommandHandler("logout",      logout))
+    app.add_handler(MessageHandler(filters.Regex(r"^/logout(\s|$)"), logout))
 
     print("🤖 Bot running... Press Ctrl+C to stop.")
     app.run_polling(drop_pending_updates=True)
