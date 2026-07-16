@@ -784,7 +784,9 @@ def main():
     app.add_handler(ConversationHandler(
         entry_points=[
             CommandHandler("transaction", tr_start),
-            MessageHandler(filters.Regex(r"^/transaction(\s|$)"), tr_start)
+            MessageHandler(filters.Regex(r"^/transaction(\s|$)"), tr_start),
+            CommandHandler("newbill", tr_start),
+            MessageHandler(filters.Regex(r"^/newbill(\s|$)"), tr_start)
         ],
         states={
             TR_INPUT:             [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_input)],
