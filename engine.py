@@ -18,6 +18,61 @@ def extract_quantity(text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+# ── Quantity and Unit extraction for bills ────────────────────────────────────
+
+def extract_quantity_unit(text: str):
+    unit_pattern = r'(kg|g|mg|l|ml|liter|litre|q|qty|pcs|piece|pieces|nos|units|unit|नग|नगं|dozen|dz|bori|petti|bag|packet|pkt|box|m|cm|inch|ft)'
+    qty_match = re.search(r'(\d+(?:\.\d+)?)\s*' + unit_pattern, text.lower())
+    if qty_match:
+        return float(qty_match.group(1)), qty_match.group(2)
+    return None, None
+
+
+# ── Bill Line Parser ──────────────────────────────────────────────────────────
+
+def parse_bill_line(text: str) -> dict:
+    text = text.lower()
+
+    price_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:rs|₹|/-|rupees|rp)', text)
+    price = float(price_match.group(1)) if price_match else None
+    if price_match:
+        text = text[:price_match.start()] + " " + text[price_match.end():]
+
+    qty, unit = extract_quantity_unit(text)
+    if qty is not None and unit is not None:
+        qty_match = re.search(r'(\d+(?:\.\d+)?)\s*' + unit, text)
+        if qty_match:
+            text = text[:qty_match.start()] + " " + text[qty_match.end():]
+
+    if price is None:
+        num_match = re.search(r'\b(\d+(?:\.\d+)?)\b', text)
+        if num_match:
+            price = float(num_match.group(1))
+            text = text[:num_match.start()] + " " + text[num_match.end():]
+
+    item_name = text.replace(',', ' ').strip()
+    item_name = re.sub(r'\s+', ' ', item_name)
+
+    result = {
+        "item_name": item_name if item_name else None,
+        "quantity": qty,
+        "unit": unit,
+        "price": price,
+        "missing": []
+    }
+
+    if not result["item_name"]:
+        result["missing"].append("item_name")
+    if result["quantity"] is None:
+        result["missing"].append("quantity")
+    if not result["unit"]:
+        result["missing"].append("unit")
+    if result["price"] is None:
+        result["missing"].append("price")
+
+    return result
+
+
 # ── Payment type detection ────────────────────────────────────────────────────
 
 def detect_payment_type(text: str) -> str | None:

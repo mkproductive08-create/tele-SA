@@ -24,6 +24,7 @@ TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
+NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING = 70, 71, 72, 73, 74
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -731,6 +732,238 @@ async def settle_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+# ── New Bill Flow ─────────────────────────────────────────────────────────────
+
+async def nb_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    context.user_data["nb_items"] = []
+    context.user_data["nb_customer"] = None
+    await send(update, db.msg(username, "nb_ask_customer"))
+    return NB_CUST_NAME
+
+async def nb_cust_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+    customer = engine.extract_customer(text, username)
+    if customer:
+        context.user_data["nb_customer"] = customer
+        await send(update, db.msg(username, "nb_enter_items"))
+        return NB_INPUT
+    else:
+        context.user_data["nb_new_cust_name"] = text
+        await send(update, db.msg(username, "enter_customer_phone"))
+        return NB_NEW_PHONE
+
+async def nb_new_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+    context.user_data["nb_new_cust_phone"] = "" if text.lower() == "none" else text
+    await send(update, db.msg(username, "buyer_or_seller"),
+               [["Buyer / खरीदार / खरेदीदार", "Seller / विक्रेता"]])
+    return NB_NEW_TYPE
+
+async def nb_new_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip().lower()
+    if raw in ("buyer", "खरीदार", "खरेदीदार"):
+        cust_type = "buyer"
+    elif raw in ("seller", "विक्रेता"):
+        cust_type = "seller"
+    else:
+        await send(update, db.msg(username, "invalid_type"),
+                   [["Buyer / खरीदार / खरेदीदार", "Seller / विक्रेता"]])
+        return NB_NEW_TYPE
+
+    cid = db.add_customer(username, context.user_data["nb_new_cust_name"],
+                          context.user_data["nb_new_cust_phone"], cust_type, "")
+
+    customer = db.get_customer(username, cid)
+    customer["id"] = cid
+    context.user_data["nb_customer"] = customer
+
+    await send(update, db.msg(username, "customer_added", cid=cid))
+    await send(update, db.msg(username, "nb_enter_items"))
+    return NB_INPUT
+
+async def nb_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+
+    if text == "🛑 Stop":
+        return await nb_stop(update, context)
+    if text == "✏️ Edit List":
+        return await nb_edit(update, context)
+    if text == "Remove Last Item":
+        if context.user_data["nb_items"]:
+            context.user_data["nb_items"].pop()
+            await send(update, db.msg(username, "nb_item_removed"), [["🛑 Stop", "✏️ Edit List"]])
+        return NB_INPUT
+    if text == "Clear List":
+        context.user_data["nb_items"] = []
+        await send(update, db.msg(username, "nb_list_cleared"), [["🛑 Stop", "✏️ Edit List"]])
+        return NB_INPUT
+    if text == "Cancel Edit":
+        await send(update, "Edit cancelled.", [["🛑 Stop", "✏️ Edit List"]])
+        return NB_INPUT
+
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+
+    # Process lines
+    for line in lines:
+        parsed = engine.parse_bill_line(line)
+        if parsed["missing"]:
+            context.user_data["nb_current_parsed"] = parsed
+            context.user_data["nb_pending_lines"] = lines[lines.index(line)+1:]
+            return await _nb_ask_missing(update, context, parsed)
+        else:
+            context.user_data["nb_items"].append(parsed)
+            await send(update, db.msg(username, "nb_added",
+                                      item_name=parsed["item_name"],
+                                      qty=parsed["quantity"],
+                                      unit=parsed["unit"],
+                                      price=parsed["price"]),
+                       [["🛑 Stop", "✏️ Edit List"]])
+
+    return NB_INPUT
+
+async def _nb_ask_missing(update, context, parsed):
+    username = get_user(context)
+    missing = parsed.get("missing", [])
+
+    if "item_name" in missing:
+        context.user_data["nb_asking"] = "item_name"
+        await send(update, db.msg(username, "nb_missing_item_name"))
+        return NB_MISSING
+    if "quantity" in missing:
+        context.user_data["nb_asking"] = "quantity"
+        await send(update, db.msg(username, "nb_missing_quantity"))
+        return NB_MISSING
+    if "unit" in missing:
+        context.user_data["nb_asking"] = "unit"
+        await send(update, db.msg(username, "nb_missing_unit"))
+        return NB_MISSING
+    if "price" in missing:
+        context.user_data["nb_asking"] = "price"
+        await send(update, db.msg(username, "nb_missing_price"))
+        return NB_MISSING
+
+    context.user_data["nb_items"].append(parsed)
+    await send(update, db.msg(username, "nb_added",
+                              item_name=parsed["item_name"],
+                              qty=parsed["quantity"],
+                              unit=parsed["unit"],
+                              price=parsed["price"]),
+               [["🛑 Stop", "✏️ Edit List"]])
+
+    pending_lines = context.user_data.get("nb_pending_lines", [])
+    while pending_lines:
+        line = pending_lines.pop(0)
+        parsed = engine.parse_bill_line(line)
+        if parsed["missing"]:
+            context.user_data["nb_current_parsed"] = parsed
+            context.user_data["nb_pending_lines"] = pending_lines
+            return await _nb_ask_missing(update, context, parsed)
+        else:
+            context.user_data["nb_items"].append(parsed)
+            await send(update, db.msg(username, "nb_added",
+                                      item_name=parsed["item_name"],
+                                      qty=parsed["quantity"],
+                                      unit=parsed["unit"],
+                                      price=parsed["price"]),
+                       [["🛑 Stop", "✏️ Edit List"]])
+
+    return NB_INPUT
+
+async def nb_missing(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+    parsed = context.user_data.get("nb_current_parsed", {})
+    asking = context.user_data.get("nb_asking")
+
+    if text == "🛑 Stop":
+        return await nb_stop(update, context)
+
+    if asking == "item_name":
+        parsed["item_name"] = text
+        parsed["missing"].remove("item_name")
+    elif asking == "quantity":
+        import re
+        num_match = re.search(r'(\d+(?:\.\d+)?)', text)
+        if num_match:
+            parsed["quantity"] = float(num_match.group(1))
+            parsed["missing"].remove("quantity")
+    elif asking == "unit":
+        parsed["unit"] = text.lower()
+        parsed["missing"].remove("unit")
+    elif asking == "price":
+        import re
+        price_match = re.search(r'(\d+(?:\.\d+)?)', text)
+        if price_match:
+            parsed["price"] = float(price_match.group(1))
+            parsed["missing"].remove("price")
+
+    return await _nb_ask_missing(update, context, parsed)
+
+async def nb_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    await send(update, db.msg(username, "nb_edit_prompt"),
+               [["Remove Last Item", "Clear List", "Cancel Edit"]])
+    # Using NB_INPUT to catch the edit commands as regular text for simplicity
+    return NB_INPUT
+
+async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    items = context.user_data.get("nb_items", [])
+    customer = context.user_data.get("nb_customer")
+
+    if not items:
+        await send(update, "No items added.")
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+
+    bill_lines = []
+    total_amount = 0.0
+
+    for item in items:
+        # Check if product exists, if not add it to inventory
+        product_name = item["item_name"]
+        product = db.find_product_by_name(username, product_name)
+        if not product:
+            pid = db.add_product(username, product_name, 0)
+            product = db.get_product(username, pid)
+
+        qty = item["quantity"]
+        price_per_unit = item["price"]
+        item_total = qty * price_per_unit
+        total_amount += item_total
+
+        bill_lines.append(f"{product_name.title()} ({qty}{item['unit']}) . . . ₹{item_total:,.2f}")
+
+        # Build transaction
+        is_udhaar = False # For now default to settled or you could ask.
+        txn = engine.build_transaction(
+            username=username,
+            amount=item_total,
+            description=f"{product_name} {qty}{item['unit']}",
+            customer_id=customer["id"],
+            customer_name=customer["name"],
+            is_udhaar=is_udhaar,
+            product_name=product_name,
+            quantity=float(qty)
+        )
+        db.add_transaction(username, txn)
+
+        # Update stock
+        db.update_stock(username, product["id"], -float(qty))
+
+    bill_details = "\n".join(bill_lines)
+    await send(update, db.msg(username, "nb_bill_saved", bill_details=bill_details, total=f"{total_amount:,.2f}"))
+
+    context.user_data.clear()
+    context.user_data["username"] = username
+    await show_main_menu(update, context)
+    return ConversationHandler.END
+
 # ── App ───────────────────────────────────────────────────────────────────────
 
 def main():
@@ -784,9 +1017,7 @@ def main():
     app.add_handler(ConversationHandler(
         entry_points=[
             CommandHandler("transaction", tr_start),
-            MessageHandler(filters.Regex(r"^/transaction(\s|$)"), tr_start),
-            CommandHandler("newbill", tr_start),
-            MessageHandler(filters.Regex(r"^/newbill(\s|$)"), tr_start)
+            MessageHandler(filters.Regex(r"^/transaction(\s|$)"), tr_start)
         ],
         states={
             TR_INPUT:             [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_input)],
@@ -794,6 +1025,21 @@ def main():
             TR_INLINE_CUST_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_inline_cust_phone)],
             TR_INLINE_CUST_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_inline_cust_type)],
             TR_STOCK_CONFIRM:     [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_stock_confirm)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)]
+    ))
+
+    app.add_handler(ConversationHandler(
+        entry_points=[
+            CommandHandler("newbill", nb_start),
+            MessageHandler(filters.Regex(r"^/newbill(\s|$)"), nb_start)
+        ],
+        states={
+            NB_CUST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_cust_name)],
+            NB_NEW_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_new_phone)],
+            NB_NEW_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_new_type)],
+            NB_INPUT:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_input)],
+            NB_MISSING:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_missing)],
         },
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
