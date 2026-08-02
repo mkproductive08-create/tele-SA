@@ -24,7 +24,7 @@ TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
-NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING = 70, 71, 72, 73, 74
+NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING, NB_DISCOUNT, NB_CASH_PAID = 70, 71, 72, 73, 74, 75, 76
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -921,11 +921,49 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_main_menu(update, context)
         return ConversationHandler.END
 
+    total_amount = sum(item["quantity"] * item["price"] for item in items)
+    context.user_data["nb_total_amount"] = total_amount
+
+    await send(update, db.msg(username, "nb_ask_discount"))
+    return NB_DISCOUNT
+
+async def nb_discount(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+
+    import re
+    num_match = re.search(r'(\d+(?:\.\d+)?)', text)
+    if num_match:
+        context.user_data["nb_discount"] = float(num_match.group(1))
+    else:
+        context.user_data["nb_discount"] = 0.0
+
+    await send(update, db.msg(username, "nb_ask_cash"))
+    return NB_CASH_PAID
+
+
+async def nb_cash_paid(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
+
+    import re
+    num_match = re.search(r'(\d+(?:\.\d+)?)', text)
+    if num_match:
+        cash_paid = float(num_match.group(1))
+    else:
+        cash_paid = 0.0
+
+    items = context.user_data.get("nb_items", [])
+    customer = context.user_data.get("nb_customer")
+    total_amount = context.user_data.get("nb_total_amount", 0.0)
+    discount = context.user_data.get("nb_discount", 0.0)
+
+    udhaar = max(0.0, total_amount - discount - cash_paid)
+    is_udhaar = udhaar > 0
+
     bill_lines = []
-    total_amount = 0.0
 
     for item in items:
-        # Check if product exists, if not add it to inventory
         product_name = item["item_name"]
         product = db.find_product_by_name(username, product_name)
         if not product:
@@ -935,19 +973,18 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         qty = item["quantity"]
         price_per_unit = item["price"]
         item_total = qty * price_per_unit
-        total_amount += item_total
 
-        bill_lines.append(f"{product_name.title()} ({qty}{item['unit']}) . . . ₹{item_total:,.2f}")
+        bill_lines.append(f"{product_name.title()} {qty}{item['unit']} ₹{item_total:,.2f}")
 
         # Build transaction
-        is_udhaar = False # For now default to settled or you could ask.
+        # Defaulting is_udhaar=False for items. Udhaar handled differently or P&L gets messed up. Let's stick to False as in the original code.
         txn = engine.build_transaction(
             username=username,
             amount=item_total,
             description=f"{product_name} {qty}{item['unit']}",
-            customer_id=customer["id"],
-            customer_name=customer["name"],
-            is_udhaar=is_udhaar,
+            customer_id=customer["id"] if customer else "",
+            customer_name=customer["name"] if customer else "",
+            is_udhaar=False,
             product_name=product_name,
             quantity=float(qty)
         )
@@ -956,13 +993,33 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Update stock
         db.update_stock(username, product["id"], -float(qty))
 
-    bill_details = "\n".join(bill_lines)
-    await send(update, db.msg(username, "nb_bill_saved", bill_details=bill_details, total=f"{total_amount:,.2f}"))
+    if is_udhaar and customer:
+        db.update_customer_balance(username, customer["id"], udhaar)
+
+    items_text = "\n".join(bill_lines)
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    org_name = db.get_org(username)["name"] or username
+
+    bill_message = db.msg(
+        username, "nb_bill_format",
+        org_name=org_name,
+        date=date_str,
+        customer_name=customer["name"] if customer else "",
+        items_text=items_text,
+        discount=f"₹{discount:,.2f}",
+        final_total=f"₹{total_amount - discount:,.2f}",
+        cash_paid=f"₹{cash_paid:,.2f}",
+        udhaar=f"₹{udhaar:,.2f}"
+    )
+
+    await send(update, "✅ Bill saved.")
+    await send(update, bill_message)
 
     context.user_data.clear()
     context.user_data["username"] = username
     await show_main_menu(update, context)
     return ConversationHandler.END
+
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
@@ -1040,6 +1097,8 @@ def main():
             NB_NEW_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_new_type)],
             NB_INPUT:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_input)],
             NB_MISSING:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_missing)],
+            NB_DISCOUNT:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_discount)],
+            NB_CASH_PAID: [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_cash_paid)],
         },
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
