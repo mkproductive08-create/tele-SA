@@ -25,6 +25,7 @@ ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
 NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING = 70, 71, 72, 73, 74
+LD_CUST_NAME = 80
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -657,22 +658,21 @@ async def report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_main_menu(update, context)
 
 @auth_required
-async def ledger(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def ledger_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
+    await send(update, db.msg(username, "enter_customer_name"))
+    return LD_CUST_NAME
 
-    text = update.message.text
-    if "—" in text:
-        text = text.split("—")[0].strip()
+async def ledger_customer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip()
 
-    parts = text.split(maxsplit=1)
-    if len(parts) < 2:
-        await send(update, "Usage: /ledger <customer name>")
-        return
-    customer = db.find_customer_by_name(username, parts[1])
+    customer = db.find_customer_by_name(username, text)
     if not customer:
         await send(update, db.msg(username, "customer_not_found"))
         await show_main_menu(update, context)
-        return
+        return ConversationHandler.END
+
     txns  = db.get_transactions(username, customer_id=customer["id"])
     ld    = engine.customer_ledger(txns, customer)
     bal   = ld["current_balance"]
@@ -690,6 +690,7 @@ async def ledger(update: Update, context: ContextTypes.DEFAULT_TYPE):
             lines.append(f"[{t['id']}] {'↑' if t['type']=='income' else '↓'} ₹{t['amount']:,.2f}  {t.get('product') or t['description']}")
     await send(update, "\n".join(lines))
     await show_main_menu(update, context)
+    return ConversationHandler.END
 
 @auth_required
 async def udhaar(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1074,8 +1075,16 @@ def main():
     app.add_handler(CommandHandler("report",      report))
     app.add_handler(MessageHandler(filters.Regex(r"^/report(\s|$)"), report))
 
-    app.add_handler(CommandHandler("ledger",      ledger))
-    app.add_handler(MessageHandler(filters.Regex(r"^/ledger(\s|$)"), ledger))
+    app.add_handler(ConversationHandler(
+        entry_points=[
+            CommandHandler("ledger", ledger_start),
+            MessageHandler(filters.Regex(r"^/ledger(\s|$)"), ledger_start)
+        ],
+        states={
+            LD_CUST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, ledger_customer)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)]
+    ))
 
     app.add_handler(CommandHandler("udhaar",      udhaar))
     app.add_handler(MessageHandler(filters.Regex(r"^/udhaar(\s|$)"), udhaar))
