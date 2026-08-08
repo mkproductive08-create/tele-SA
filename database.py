@@ -65,6 +65,8 @@ def _init_db():
                 type TEXT,
                 gstin TEXT,
                 balance REAL,
+                udhar_limit REAL,
+                extra_balance REAL,
                 created_at TEXT,
                 PRIMARY KEY (username, id),
                 FOREIGN KEY (username) REFERENCES users(username)
@@ -104,6 +106,15 @@ def _init_db():
                 FOREIGN KEY (username) REFERENCES users(username)
             )
         """)
+        try:
+            c.execute("ALTER TABLE customers ADD COLUMN udhar_limit REAL DEFAULT 0.0")
+        except:
+            pass
+        try:
+            c.execute("ALTER TABLE customers ADD COLUMN extra_balance REAL DEFAULT 0.0")
+        except:
+            pass
+
 
 def _migrate_json_to_sqlite():
     users_file = os.path.join(DATA_DIR, "users.json")
@@ -393,7 +404,7 @@ def get_customer(username: str, cid: str) -> dict | None:
         row = c.fetchone()
         return dict(row) if row else None
 
-def add_customer(username: str, name: str, phone: str, ctype: str, gstin: str = "") -> str:
+def add_customer(username: str, name: str, phone: str, ctype: str, gstin: str = "", balance: float = 0.0, extra_balance: float = 0.0, udhar_limit: float = 0.0) -> str:
     uname = username.lower()
     base = name.lower().replace(" ", "_")
     cid = base
@@ -409,9 +420,9 @@ def add_customer(username: str, name: str, phone: str, ctype: str, gstin: str = 
             i += 1
 
         c.execute("""
-            INSERT INTO customers (id, username, name, phone, type, gstin, balance, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (cid, uname, name, phone, ctype, gstin, 0.0, datetime.now().isoformat()))
+            INSERT INTO customers (id, username, name, phone, type, gstin, balance, udhar_limit, extra_balance, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (cid, uname, name, phone, ctype, gstin, balance, udhar_limit, extra_balance, datetime.now().isoformat()))
     return cid
 
 def update_customer_balance(username: str, cid: str, delta: float) -> None:
