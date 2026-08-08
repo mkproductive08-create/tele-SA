@@ -1,6 +1,6 @@
 # tele-SA
 the separation of SA 
-
+THE PROJECT STARTED DATE :- 16 MAY 2026 
 
 BOOKKEEPING BOT — PROJECT CONTEXT
 Read this entire file before touching any code.
