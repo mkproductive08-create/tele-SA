@@ -19,6 +19,7 @@ SU_ORG, SU_GST, SU_GSTIN = 8, 9, 10
 SU_STATE = 11
 SU_CITY = 12
 NC_NAME, NC_PHONE, NC_TYPE, NC_GST = 20, 21, 22, 23
+NC_UDHAR, NC_EXTRA_BALANCE, NC_UDHAR_LIMIT, NC_PREVIEW, NC_CANCEL_CONFIRM, NC_EDIT_CHOICE, NC_EDIT_FIELD = 90, 91, 92, 93, 94, 95, 96
 TR_INPUT, TR_MISSING, TR_STOCK_CONFIRM = 30, 31, 32
 TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
@@ -306,37 +307,247 @@ async def nc_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
         phone = ""
     context.user_data["nc_phone"] = phone
     username = get_user(context)
-    await send(update, db.msg(username, "enter_gst_number"))
+    await send(update, db.msg(username, "enter_gst_number_with_skip"),
+               [[db.msg(username, "btn_skip")]])
     return NC_GST
 
 async def nc_gst(update: Update, context: ContextTypes.DEFAULT_TYPE):
     gst = update.message.text.strip()
-    if gst.lower() == "none":
+    username = get_user(context)
+    skip_text = db.msg(username, "btn_skip")
+    if gst.lower() == "none" or gst == skip_text:
         gst = ""
     context.user_data["nc_gst"] = gst
-    username = get_user(context)
-    await send(update, db.msg(username, "buyer_or_seller"),
-               [[db.msg(username, "buyer"), db.msg(username, "seller")]])
+    await send(update, db.msg(username, "customer_or_supplier"),
+               [[db.msg(username, "btn_customer"), db.msg(username, "btn_supplier")]])
     return NC_TYPE
 
 async def nc_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
-    raw      = update.message.text.strip().lower()
-    if raw in ("buyer", "खरीदार", "खरेदीदार"):
-        context.user_data["nc_type"] = "buyer"
-    elif raw in ("seller", "विक्रेता"):
-        context.user_data["nc_type"] = "seller"
+    raw = update.message.text.strip()
+
+    # Verify input matches our buttons
+    customer_text = db.msg(username, "btn_customer")
+    supplier_text = db.msg(username, "btn_supplier")
+
+    if raw == customer_text or raw.lower() == "customer":
+        context.user_data["nc_type"] = "customer"
+    elif raw == supplier_text or raw.lower() == "supplier":
+        context.user_data["nc_type"] = "supplier"
     else:
         await send(update, db.msg(username, "invalid_type"),
-                   [[db.msg(username, "buyer"), db.msg(username, "seller")]])
+                   [[customer_text, supplier_text]])
         return NC_TYPE
 
-    cid = db.add_customer(username, context.user_data["nc_name"],
-                          context.user_data["nc_phone"], context.user_data["nc_type"], context.user_data["nc_gst"])
-    await send(update, db.msg(username, "customer_added", cid=cid))
+    await send(update, db.msg(username, "enter_customer_udhar"))
+    return NC_UDHAR
+
+async def nc_udhar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    try:
+        udhar = float(update.message.text.strip())
+        context.user_data["nc_udhar"] = udhar
+    except ValueError:
+        await send(update, db.msg(username, "invalid_amount"))
+        return NC_UDHAR
+
+    t = context.user_data["nc_type"]
+    msg_key = "enter_extra_balance_customer" if t == "customer" else "enter_extra_balance_supplier"
+    await send(update, db.msg(username, msg_key))
+    return NC_EXTRA_BALANCE
+
+async def nc_extra_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    try:
+        extra_balance = float(update.message.text.strip())
+        context.user_data["nc_extra_balance"] = extra_balance
+    except ValueError:
+        await send(update, db.msg(username, "invalid_amount"))
+        return NC_EXTRA_BALANCE
+
+    await send(update, db.msg(username, "enter_udhar_limit"))
+    return NC_UDHAR_LIMIT
+
+async def nc_udhar_limit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    try:
+        limit = float(update.message.text.strip())
+        context.user_data["nc_udhar_limit"] = limit
+    except ValueError:
+        await send(update, db.msg(username, "invalid_amount"))
+        return NC_UDHAR_LIMIT
+
+    return await show_nc_preview(update, context)
+
+async def show_nc_preview(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    d = context.user_data
+    text = db.msg(username, "customer_preview_format",
+                  name=d.get("nc_name", ""),
+                  type=d.get("nc_type", "").capitalize(),
+                  phone=d.get("nc_phone", ""),
+                  udhar=d.get("nc_udhar", 0.0),
+                  udhar_limit=d.get("nc_udhar_limit", 0.0),
+                  extra_balance=d.get("nc_extra_balance", 0.0),
+                  gst=d.get("nc_gst", ""))
+
+    keyboard = [[
+        db.msg(username, "btn_save"),
+        db.msg(username, "btn_edit"),
+        db.msg(username, "btn_cancel")
+    ]]
+    await send(update, text, keyboard)
+    return NC_PREVIEW
+
+
+
+async def nc_preview(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+
+    save_text = db.msg(username, "btn_save")
+    edit_text = db.msg(username, "btn_edit")
+    cancel_text = db.msg(username, "btn_cancel")
+
+    if raw == cancel_text:
+        await send(update, db.msg(username, "cancel_confirm"),
+                   [[db.msg(username, "btn_yes"), db.msg(username, "btn_no")]])
+        return NC_CANCEL_CONFIRM
+    elif raw == save_text:
+        return await save_new_customer(update, context)
+    elif raw == edit_text:
+        return await show_edit_options(update, context)
+    else:
+        # Invalid option, reshow
+        return await show_nc_preview(update, context)
+
+async def nc_cancel_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+    yes_text = db.msg(username, "btn_yes")
+    no_text = db.msg(username, "btn_no")
+
+    if raw == yes_text:
+        await send(update, db.msg(username, "cancelled"))
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+    elif raw == no_text:
+        return await show_nc_preview(update, context)
+    else:
+        await send(update, db.msg(username, "cancel_confirm"),
+                   [[yes_text, no_text]])
+        return NC_CANCEL_CONFIRM
+
+async def show_edit_options(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    keyboard = [
+        [db.msg(username, "edit_name"), db.msg(username, "edit_type"), db.msg(username, "edit_phone")],
+        [db.msg(username, "edit_udhar"), db.msg(username, "edit_udhar_limit"), db.msg(username, "edit_extra_balance")],
+        [db.msg(username, "edit_gst"), db.msg(username, "btn_back"), db.msg(username, "btn_save")]
+    ]
+    await send(update, db.msg(username, "edit_prompt"), keyboard)
+    return NC_EDIT_CHOICE
+
+async def nc_edit_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+
+    back_text = db.msg(username, "btn_back")
+    save_text = db.msg(username, "btn_save")
+
+    if raw == back_text:
+        return await show_nc_preview(update, context)
+    elif raw == save_text:
+        return await save_new_customer(update, context)
+
+    field_map = {
+        db.msg(username, "edit_name"): ("nc_name", "enter_customer_name"),
+        db.msg(username, "edit_type"): ("nc_type", "customer_or_supplier"),
+        db.msg(username, "edit_phone"): ("nc_phone", "enter_customer_phone"),
+        db.msg(username, "edit_udhar"): ("nc_udhar", "enter_customer_udhar"),
+        db.msg(username, "edit_udhar_limit"): ("nc_udhar_limit", "enter_udhar_limit"),
+        db.msg(username, "edit_extra_balance"): ("nc_extra_balance", "enter_extra_balance_edit"),
+        db.msg(username, "edit_gst"): ("nc_gst", "enter_gst_number_with_skip"),
+    }
+
+    if raw in field_map:
+        field_key, msg_key = field_map[raw]
+        context.user_data["editing_field"] = field_key
+
+        # If type, provide buttons
+        if field_key == "nc_type":
+            await send(update, db.msg(username, msg_key),
+                       [[db.msg(username, "btn_customer"), db.msg(username, "btn_supplier")]])
+        elif field_key == "nc_gst":
+            await send(update, db.msg(username, msg_key), [[db.msg(username, "btn_skip")]])
+        else:
+            await send(update, db.msg(username, msg_key))
+        return NC_EDIT_FIELD
+    else:
+        return await show_edit_options(update, context)
+
+async def nc_edit_field(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    field = context.user_data.get("editing_field")
+    raw = update.message.text.strip()
+
+    if field in ("nc_udhar", "nc_udhar_limit", "nc_extra_balance"):
+        try:
+            val = float(raw)
+            context.user_data[field] = val
+        except ValueError:
+            await send(update, db.msg(username, "invalid_amount"))
+            return NC_EDIT_FIELD
+    elif field == "nc_type":
+        customer_text = db.msg(username, "btn_customer")
+        supplier_text = db.msg(username, "btn_supplier")
+        if raw == customer_text or raw.lower() == "customer":
+            context.user_data["nc_type"] = "customer"
+        elif raw == supplier_text or raw.lower() == "supplier":
+            context.user_data["nc_type"] = "supplier"
+        else:
+            await send(update, db.msg(username, "invalid_type"),
+                       [[customer_text, supplier_text]])
+            return NC_EDIT_FIELD
+    elif field == "nc_gst":
+        skip_text = db.msg(username, "btn_skip")
+        if raw.lower() == "none" or raw == skip_text:
+            context.user_data["nc_gst"] = ""
+        else:
+            context.user_data["nc_gst"] = raw
+    elif field == "nc_phone":
+        if raw.lower() == "none":
+            context.user_data["nc_phone"] = ""
+        else:
+            context.user_data["nc_phone"] = raw
+    else:
+        context.user_data[field] = raw
+
+    return await show_edit_options(update, context)
+
+async def save_new_customer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    d = context.user_data
+    ctype = d.get("nc_type", "customer")
+
+    cid = db.add_customer(
+        username,
+        d.get("nc_name", ""),
+        d.get("nc_phone", ""),
+        ctype,
+        d.get("nc_gst", ""),
+        balance=d.get("nc_udhar", 0.0),
+        extra_balance=d.get("nc_extra_balance", 0.0),
+        udhar_limit=d.get("nc_udhar_limit", 0.0)
+    )
+
+    if ctype == "supplier":
+        await send(update, db.msg(username, "supplier_saved_msg"))
+    else:
+        await send(update, db.msg(username, "customer_saved_msg"))
+
     await show_main_menu(update, context)
     return ConversationHandler.END
-
 
 # ── List Customers ────────────────────────────────────────────────────────────
 
@@ -1011,6 +1222,13 @@ def main():
             NC_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_phone)],
             NC_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_type)],
             NC_GST:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_gst)],
+            NC_UDHAR: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_udhar)],
+            NC_EXTRA_BALANCE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_extra_balance)],
+            NC_UDHAR_LIMIT: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_udhar_limit)],
+            NC_PREVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_preview)],
+            NC_CANCEL_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_cancel_confirm)],
+            NC_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_choice)],
+            NC_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_field)],
         },
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
