@@ -27,6 +27,7 @@ INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
 NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING = 70, 71, 72, 73, 74
 LD_CUST_NAME = 80
+CU_TYPE, CU_LIST, CU_DETAIL, CU_EDIT_CHOICE, CU_EDIT_FIELD = 100, 101, 102, 103, 104
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -552,20 +553,179 @@ async def save_new_customer(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ── List Customers ────────────────────────────────────────────────────────────
 
 @auth_required
-async def list_customers(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    username  = get_user(context)
+async def customers_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    await send(update, "Choose type:", [["Supplier", "Customer"]])
+    return CU_TYPE
+
+async def cu_type_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+
+    ctype = "supplier" if raw.lower() == "supplier" else "customer"
+    context.user_data["cu_list_type"] = ctype
+
     customers = db.list_customers(username)
-    if not customers:
-        await send(update, db.msg(username, "no_customers"))
+    # Filter by selected type (buyers are customers, sellers are suppliers for new logic)
+    # The current DB stores type as "customer" / "supplier" based on nc_type in new customer
+    filtered_customers = [c for c in customers if c["type"].lower() == ctype.lower()]
+
+    count = len(filtered_customers)
+    if count == 0:
+        await send(update, f"No {ctype}s found.")
         await show_main_menu(update, context)
-        return
-    lines = [db.msg(username, "customer_list_header")]
-    for c in customers:
-        bal   = c["balance"]
-        label = db.msg(username, "they_owe_you") if bal > 0 else (db.msg(username, "you_owe_them") if bal < 0 else db.msg(username, "settled"))
-        lines.append(f"• *{c['name']}* ({c['type']})\n  ₹{abs(bal):,.2f} — {label}")
+        return ConversationHandler.END
+
+    lines = [f"Total no of {ctype}: {count}", "Tap on /name to view more\n"]
+
+    # Store customer ids for matching later
+    context.user_data["cu_list_ids"] = {}
+
+    for c in filtered_customers:
+        # Create a clean command string from the ID
+        cmd = f"/{c['id']}"
+        context.user_data["cu_list_ids"][cmd] = c['id']
+        lines.append(f"{cmd} = {c['name']}")
+
     await send(update, "\n".join(lines))
-    await show_main_menu(update, context)
+    return CU_LIST
+
+async def cu_list_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    cmd = update.message.text.strip()
+
+    mapping = context.user_data.get("cu_list_ids", {})
+    if cmd not in mapping:
+        await send(update, "Invalid selection. Please tap one of the names above or /cancel.")
+        return CU_LIST
+
+    cid = mapping[cmd]
+    context.user_data["cu_selected_id"] = cid
+    return await show_cu_detail(update, context)
+
+async def show_cu_detail(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    cid = context.user_data.get("cu_selected_id")
+    customer = db.get_customer(username, cid)
+
+    if not customer:
+        await send(update, "Customer not found.")
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["cu_customer"] = customer
+
+    text = f"Name: {customer['name']}\n"
+    text += f"Ph no: {customer['phone']}\n"
+    text += f"Gst no: {customer['gstin']}\n"
+    text += f"Udhar: {customer['balance']}\n"
+    text += f"Udhar limit: {customer.get('udhar_limit', 0.0)}\n"
+    text += f"Extra balance: {customer.get('extra_balance', 0.0)}"
+
+    keyboard = [["Edit", "Back", "Ledgar"]]
+    await send(update, text, keyboard)
+    return CU_DETAIL
+
+async def cu_detail_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+
+    if raw.lower() == "ledgar":
+        # Pass directly to ledger view
+        customer = context.user_data.get("cu_customer")
+        txns  = db.get_transactions(username, customer_id=customer["id"])
+        ld    = engine.customer_ledger(txns, customer)
+        bal   = ld["current_balance"]
+        label = db.msg(username, "they_owe_you") if bal > 0 else (db.msg(username, "you_owe_them") if bal < 0 else db.msg(username, "settled"))
+        lines = [f"📒 *{customer['name']}*",
+                 f"Balance : ₹{abs(bal):,.2f} — {label}",
+                 f"Total   : ₹{ld['total_business']:,.2f}\n"]
+        if ld["settled_txns"]:
+            lines.append("*Settled:*")
+            for t in ld["settled_txns"][-8:]:
+                lines.append(f"{'↑' if t['type']=='income' else '↓'} {t['date']}  ₹{t['amount']:,.2f}  {t.get('product') or t['description']}")
+        if ld["pending_txns"]:
+            lines.append("\n*Pending:*")
+            for t in ld["pending_txns"]:
+                lines.append(f"[{t['id']}] {'↑' if t['type']=='income' else '↓'} ₹{t['amount']:,.2f}  {t.get('product') or t['description']}")
+        await send(update, "\n".join(lines))
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+    elif raw.lower() == "back":
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+    elif raw.lower() == "edit":
+        return await show_cu_edit_options(update, context)
+    else:
+        return await show_cu_detail(update, context)
+
+async def show_cu_edit_options(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        ["Name", "Ph no", "Gst"],
+        ["Udhar", "Udhar limit", "Extra balance"],
+        ["Back", "Cancel", "Save"]
+    ]
+    await send(update, "Choose what to edit:", keyboard)
+    return CU_EDIT_CHOICE
+
+async def cu_edit_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    raw = update.message.text.strip()
+
+    if raw.lower() == "back":
+        return await show_cu_detail(update, context)
+    elif raw.lower() == "cancel":
+        await send(update, "Editing cancelled.")
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+    elif raw.lower() == "save":
+        customer = context.user_data["cu_customer"]
+        db.update_customer_details(
+            username=username,
+            cid=customer["id"],
+            name=customer["name"],
+            phone=customer["phone"],
+            gstin=customer["gstin"],
+            balance=customer["balance"],
+            udhar_limit=customer.get("udhar_limit", 0.0),
+            extra_balance=customer.get("extra_balance", 0.0)
+        )
+        await send(update, "Changes saved successfully.")
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+
+    field_map = {
+        "name": ("name", "Enter new Name:"),
+        "ph no": ("phone", "Enter new Phone no:"),
+        "gst": ("gstin", "Enter new Gst no:"),
+        "udhar": ("balance", "Enter new Udhar:"),
+        "udhar limit": ("udhar_limit", "Enter new Udhar limit:"),
+        "extra balance": ("extra_balance", "Enter new Extra balance:")
+    }
+
+    if raw.lower() in field_map:
+        field_key, msg_text = field_map[raw.lower()]
+        context.user_data["cu_editing_field"] = field_key
+        await send(update, msg_text)
+        return CU_EDIT_FIELD
+    else:
+        return await show_cu_edit_options(update, context)
+
+async def cu_edit_field(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    field = context.user_data.get("cu_editing_field")
+    raw = update.message.text.strip()
+
+    if field in ("balance", "udhar_limit", "extra_balance"):
+        try:
+            val = float(raw)
+            context.user_data["cu_customer"][field] = val
+        except ValueError:
+            await send(update, "Invalid amount. Please try again.")
+            return CU_EDIT_FIELD
+    else:
+        context.user_data["cu_customer"][field] = raw
+
+    return await show_cu_edit_options(update, context)
 
 
 # ── Transaction (free-form) ───────────────────────────────────────────────────
@@ -1287,8 +1447,22 @@ def main():
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
 
-    app.add_handler(CommandHandler("customers",   list_customers))
-    app.add_handler(MessageHandler(filters.Regex(r"^/customers(\s|$)"), list_customers))
+    app.add_handler(ConversationHandler(
+        entry_points=[
+            CommandHandler("customers", customers_start),
+            CommandHandler("customer", customers_start),
+            MessageHandler(filters.Regex(r"^/customers(\s|$)"), customers_start),
+            MessageHandler(filters.Regex(r"^/customer(\s|$)"), customers_start)
+        ],
+        states={
+            CU_TYPE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_type_choice)],
+            CU_LIST: [MessageHandler(filters.Regex(r"^/(?!cancel$).*$"), cu_list_select)],
+            CU_DETAIL: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_detail_action)],
+            CU_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_choice)],
+            CU_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_field)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)]
+    ))
 
     app.add_handler(CommandHandler("report",      report))
     app.add_handler(MessageHandler(filters.Regex(r"^/report(\s|$)"), report))

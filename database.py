@@ -434,6 +434,15 @@ def update_customer_balance(username: str, cid: str, delta: float) -> None:
             WHERE username = ? AND id = ?
         """, (delta, username.lower(), cid))
 
+def update_customer_details(username: str, cid: str, name: str, phone: str, gstin: str, balance: float, udhar_limit: float, extra_balance: float) -> None:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("""
+            UPDATE customers
+            SET name = ?, phone = ?, gstin = ?, balance = ROUND(?, 2), udhar_limit = ROUND(?, 2), extra_balance = ROUND(?, 2)
+            WHERE username = ? AND id = ?
+        """, (name, phone, gstin, balance, udhar_limit, extra_balance, username.lower(), cid))
+
 def find_customer_by_name(username: str, name: str) -> dict | None:
     with get_db() as conn:
         c = conn.cursor()
