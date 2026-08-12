@@ -563,7 +563,7 @@ def find_product_by_name(username: str, name: str) -> dict | None:
         row = c.fetchone()
         return dict(row) if row else None
 
-def add_product(username: str, name: str, stock: int) -> str:
+def add_product(username: str, name: str, stock: int | float) -> str:
     uname = username.lower()
     base = name.lower().replace(" ", "_")
     pid = base
@@ -584,7 +584,7 @@ def add_product(username: str, name: str, stock: int) -> str:
         """, (pid, uname, name, stock, datetime.now().isoformat()))
     return pid
 
-def update_stock(username: str, pid: str, delta: int) -> int:
+def update_stock(username: str, pid: str, delta: int | float) -> int | float:
     """delta negative = sold/used. Returns new stock level."""
     uname = username.lower()
     with get_db() as conn:

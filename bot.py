@@ -915,9 +915,12 @@ async def _save_transaction(update, context):
     if is_udhaar:
         db.update_customer_balance(username, customer["id"], txn["balance_delta"])
 
-    # Decrease stock
+    # Update stock based on transaction type (income = sale/decrease, expense = purchase/increase)
     if prod_id and qty > 0:
-        db.update_stock(username, prod_id, -qty)
+        if txn["type"] == "income":
+            db.update_stock(username, prod_id, -qty)
+        else:
+            db.update_stock(username, prod_id, qty)
 
     status = "🟡 UDHAAR" if is_udhaar else "🟢 CASH"
     ttype  = "📈 " + db.msg(username, "income", amount="").split(":")[0].strip() if txn["type"] == "income" else "📉 Expense"
@@ -972,7 +975,12 @@ async def inv_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def inv_stock(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
     text     = update.message.text.strip()
-    stock    = int(text) if text.isdigit() else 0
+    match    = re.search(r'(\d+(?:\.\d+)?)', text)
+    if match:
+        v = float(match.group(1))
+        stock = int(v) if v.is_integer() else v
+    else:
+        stock = 0
     name     = context.user_data["inv_name"]
     db.add_product(username, name, stock)
     await send(update, db.msg(username, "product_added", name=name, stock=stock))

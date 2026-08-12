@@ -13,9 +13,13 @@ def extract_amount(text: str) -> float | None:
 
 # ── Quantity extraction ───────────────────────────────────────────────────────
 
-def extract_quantity(text: str) -> int | None:
-    match = re.search(r'(\d+)\s*(?:q|qty|pcs|piece|pieces|nos|units|unit|नग|नगं)', text.lower())
-    return int(match.group(1)) if match else None
+def extract_quantity(text: str) -> int | float | None:
+    unit_pattern = r'(kg|g|mg|l|ml|liter|litre|q|qty|pcs|piece|pieces|nos|units|unit|नग|नगं|dozen|dz|bori|petti|bag|packet|pkt|box|m|cm|inch|ft)'
+    match = re.search(r'(\d+(?:\.\d+)?)\s*(?:' + unit_pattern + r')', text.lower())
+    if match:
+        v = float(match.group(1))
+        return int(v) if v.is_integer() else v
+    return None
 
 
 # ── Quantity and Unit extraction for bills ────────────────────────────────────
