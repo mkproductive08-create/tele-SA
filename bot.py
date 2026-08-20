@@ -1464,7 +1464,7 @@ def main():
         ],
         states={
             CU_TYPE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_type_choice)],
-            CU_LIST: [MessageHandler(filters.Regex(r"^/(?!cancel$).*$"), cu_list_select)],
+            CU_LIST: [MessageHandler(filters.Regex(r"^/(?!(cancel|start|settings|newcustomer|transaction|newbill|inventory|settle|customers|customer|report|ledger|udhaar|logout)(?:\s|$)).*$"), cu_list_select)],
             CU_DETAIL: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_detail_action)],
             CU_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_choice)],
             CU_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_field)],
