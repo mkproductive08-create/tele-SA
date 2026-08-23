@@ -40,7 +40,11 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = context.user_data.get("username")
     text     = db.msg(username, "cancelled") if username else "❌ Cancelled."
     context.user_data.clear()
+    if username:
+        context.user_data["username"] = username
     await send(update, text)
+    if username:
+        await show_main_menu(update, context)
     return ConversationHandler.END
 
 def get_user(context) -> str | None:
@@ -1346,6 +1350,27 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
+
+async def interrupt_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = context.user_data.get("username")
+    context.user_data.clear()
+    if username:
+        context.user_data["username"] = username
+
+    cmd_text = update.message.text.split()[0]
+    await send(update, f"⚠️ Interrupted. Your previous action was cancelled and data was wiped. Please tap {cmd_text} again to proceed.")
+
+    return ConversationHandler.END
+
+
+async def unknown_text_fallback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    if username:
+        await send(update, "Invalid input. Please use the menu options.")
+        await show_main_menu(update, context)
+    else:
+        await send(update, "Invalid input. Please /start to begin.")
+
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
@@ -1363,7 +1388,8 @@ def main():
             SU_CITY:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_city)],
             SU_PASS:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_pass)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1377,7 +1403,8 @@ def main():
             ST_GST:   [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gst)],
             ST_GSTIN: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gstin)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1398,7 +1425,8 @@ def main():
             NC_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_choice)],
             NC_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_field)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1413,7 +1441,8 @@ def main():
             TR_INLINE_CUST_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_inline_cust_type)],
             TR_STOCK_CONFIRM:     [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_stock_confirm)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1428,7 +1457,8 @@ def main():
             NB_INPUT:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_input)],
             NB_MISSING:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_missing)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1441,7 +1471,8 @@ def main():
             INV_NAME:   [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_name)],
             INV_STOCK:  [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_stock)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1452,7 +1483,8 @@ def main():
         states={
             SETTLE_ID: [MessageHandler(filters.TEXT & ~filters.COMMAND, settle_id)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(ConversationHandler(
@@ -1469,7 +1501,8 @@ def main():
             CU_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_choice)],
             CU_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_field)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(CommandHandler("report",      report))
@@ -1483,7 +1516,8 @@ def main():
         states={
             LD_CUST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, ledger_customer)],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
     ))
 
     app.add_handler(CommandHandler("udhaar",      udhaar))
@@ -1491,6 +1525,8 @@ def main():
 
     app.add_handler(CommandHandler("logout",      logout))
     app.add_handler(MessageHandler(filters.Regex(r"^/logout(\s|$)"), logout))
+
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unknown_text_fallback))
 
     print("🤖 Bot running... Press Ctrl+C to stop.")
     app.run_polling(drop_pending_updates=True)
