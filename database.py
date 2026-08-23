@@ -34,6 +34,27 @@ def _init_db():
     with get_db() as conn:
         c = conn.cursor()
         c.execute("""
+            CREATE TABLE IF NOT EXISTS user_settings (
+                username TEXT PRIMARY KEY,
+                nc_phone INTEGER DEFAULT 1,
+                nc_gst INTEGER DEFAULT 1,
+                nc_udhaar_limit INTEGER DEFAULT 1,
+                nc_extra_balance INTEGER DEFAULT 1,
+                nb_payment_type INTEGER DEFAULT 1,
+                nb_notes INTEGER DEFAULT 1,
+                tr_customer INTEGER DEFAULT 1,
+                tr_payment_type INTEGER DEFAULT 1,
+                tr_category INTEGER DEFAULT 1,
+                notif_daily INTEGER DEFAULT 1,
+                notif_weekly INTEGER DEFAULT 1,
+                notif_monthly INTEGER DEFAULT 1,
+                notif_low_stock INTEGER DEFAULT 1,
+                notif_udhaar_overdue INTEGER DEFAULT 1,
+                notif_credit_limit INTEGER DEFAULT 1,
+                FOREIGN KEY (username) REFERENCES users(username)
+            )
+        """)
+        c.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 phone TEXT,
@@ -599,3 +620,57 @@ def update_stock(username: str, pid: str, delta: int | float) -> int | float:
 
         c.execute("UPDATE inventory SET stock = ? WHERE username = ? AND id = ?", (new_stock, uname, pid))
         return new_stock
+
+
+# ── Settings ──────────────────────────────────────────────────────────────────
+
+def get_settings(username: str) -> dict:
+    uname = username.lower()
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT * FROM user_settings WHERE username = ?", (uname,))
+        row = c.fetchone()
+        if not row:
+            # Create default settings
+            c.execute("INSERT INTO user_settings (username) VALUES (?)", (uname,))
+            conn.commit()
+            c.execute("SELECT * FROM user_settings WHERE username = ?", (uname,))
+            row = c.fetchone()
+        return dict(row)
+
+def update_setting(username: str, key: str, value: int) -> None:
+    uname = username.lower()
+    # Ensure row exists
+    get_settings(uname)
+    # Validate key to prevent SQL injection
+    valid_keys = [
+        "nc_phone", "nc_gst", "nc_udhaar_limit", "nc_extra_balance",
+        "nb_payment_type", "nb_notes",
+        "tr_customer", "tr_payment_type", "tr_category",
+        "notif_daily", "notif_weekly", "notif_monthly",
+        "notif_low_stock", "notif_udhaar_overdue", "notif_credit_limit"
+    ]
+    if key in valid_keys:
+        with get_db() as conn:
+            c = conn.cursor()
+            c.execute(f"UPDATE user_settings SET {key} = ? WHERE username = ?", (value, uname))
+            conn.commit()
+
+def reset_section_defaults(username: str, section: str) -> None:
+    uname = username.lower()
+    get_settings(uname)
+
+    sections = {
+        "newcustomer": ["nc_phone", "nc_gst", "nc_udhaar_limit", "nc_extra_balance"],
+        "newbill": ["nb_payment_type", "nb_notes"],
+        "transaction": ["tr_customer", "tr_payment_type", "tr_category"],
+        "notifications": ["notif_daily", "notif_weekly", "notif_monthly", "notif_low_stock", "notif_udhaar_overdue", "notif_credit_limit"]
+    }
+
+    keys_to_reset = sections.get(section, [])
+    if keys_to_reset:
+        updates = ", ".join([f"{k} = 1" for k in keys_to_reset])
+        with get_db() as conn:
+            c = conn.cursor()
+            c.execute(f"UPDATE user_settings SET {updates} WHERE username = ?", (uname,))
+            conn.commit()

@@ -1,9 +1,9 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import (
-    Application, CommandHandler, MessageHandler,
+    Application, CommandHandler, MessageHandler, CallbackQueryHandler,
     ConversationHandler, filters, ContextTypes
 )
 from datetime import datetime
@@ -12,6 +12,7 @@ import engine
 from config import BOT_TOKEN
 
 # ── States ────────────────────────────────────────────────────────────────────
+CP_CURRENT, CP_NEW, CP_CONFIRM = 200, 201, 202
 LANG_SELECT = 0
 AUTH_CHOICE, LOGIN_USER, LOGIN_PASS = 1, 2, 3
 SU_USER, SU_PHONE, SU_EMAIL, SU_PASS = 4, 5, 6, 7
@@ -25,7 +26,7 @@ TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
-NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING = 70, 71, 72, 73, 74
+NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING, NB_PAYMENT, NB_NOTES = 70, 71, 72, 73, 74, 75, 76
 LD_CUST_NAME = 80
 CU_TYPE, CU_LIST, CU_DETAIL, CU_EDIT_CHOICE, CU_EDIT_FIELD = 100, 101, 102, 103, 104
 
@@ -247,8 +248,151 @@ async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── Settings ──────────────────────────────────────────────────────────────────
 
+# ── Settings UI Generators ───────────────────────────────────────────────────
+
+def get_settings_main_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("1. Business Profile", callback_data="settings_profile")],
+        [InlineKeyboardButton("2. Form Customize", callback_data="settings_form_customize")],
+        [InlineKeyboardButton("3. Notifications", callback_data="settings_notifications")],
+        [InlineKeyboardButton("4. Language", callback_data="settings_language")],
+        [InlineKeyboardButton("5. Security", callback_data="settings_security")],
+        [InlineKeyboardButton("6. About", callback_data="settings_about")],
+        [InlineKeyboardButton("❌ Exit", callback_data="settings_exit")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_form_customize_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("📋 New Customer Form", callback_data="settings_nc_form")],
+        [InlineKeyboardButton("🧾 New Bill Form", callback_data="settings_nb_form")],
+        [InlineKeyboardButton("💸 Transaction Form", callback_data="settings_tr_form")],
+        [InlineKeyboardButton("🔙 Back", callback_data="settings_back_main")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_nc_keyboard(username: str):
+    settings = db.get_settings(username)
+    keyboard = [
+        [
+            InlineKeyboardButton(f"{'✅' if settings['nc_phone'] else '❌'} Phone Number", callback_data="toggle_nc_phone"),
+            InlineKeyboardButton(f"{'✅' if settings['nc_gst'] else '❌'} GST Number", callback_data="toggle_nc_gst")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅' if settings['nc_udhaar_limit'] else '❌'} Udhaar Limit", callback_data="toggle_nc_udhaar_limit"),
+            InlineKeyboardButton(f"{'✅' if settings['nc_extra_balance'] else '❌'} Extra Balance", callback_data="toggle_nc_extra_balance")
+        ],
+        [
+            InlineKeyboardButton("🔄 Restore Defaults", callback_data="restore_nc"),
+            InlineKeyboardButton("💾 Save & Back", callback_data="save_nc")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_nb_keyboard(username: str):
+    settings = db.get_settings(username)
+    keyboard = [
+        [
+            InlineKeyboardButton(f"{'✅' if settings['nb_payment_type'] else '❌'} Payment Type", callback_data="toggle_nb_payment_type"),
+            InlineKeyboardButton(f"{'✅' if settings['nb_notes'] else '❌'} Bill Notes", callback_data="toggle_nb_notes")
+        ],
+        [
+            InlineKeyboardButton("🔄 Restore Defaults", callback_data="restore_nb"),
+            InlineKeyboardButton("💾 Save & Back", callback_data="save_nb")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_tr_keyboard(username: str):
+    settings = db.get_settings(username)
+    keyboard = [
+        [
+            InlineKeyboardButton(f"{'✅' if settings['tr_customer'] else '❌'} Customer Name", callback_data="toggle_tr_customer"),
+            InlineKeyboardButton(f"{'✅' if settings['tr_payment_type'] else '❌'} Payment Type", callback_data="toggle_tr_payment_type")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅' if settings['tr_category'] else '❌'} Category", callback_data="toggle_tr_category")
+        ],
+        [
+            InlineKeyboardButton("🔄 Restore Defaults", callback_data="restore_tr"),
+            InlineKeyboardButton("💾 Save & Back", callback_data="save_tr")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_notif_keyboard(username: str):
+    settings = db.get_settings(username)
+    keyboard = [
+        [
+            InlineKeyboardButton(f"{'✅' if settings['notif_daily'] else '❌'} Daily Summary 9PM", callback_data="toggle_notif_daily"),
+            InlineKeyboardButton(f"{'✅' if settings['notif_weekly'] else '❌'} Weekly Monday", callback_data="toggle_notif_weekly")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅' if settings['notif_monthly'] else '❌'} Monthly Report 1st", callback_data="toggle_notif_monthly"),
+            InlineKeyboardButton(f"{'✅' if settings['notif_low_stock'] else '❌'} Low Stock Alert", callback_data="toggle_notif_low_stock")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅' if settings['notif_udhaar_overdue'] else '❌'} Udhaar Overdue", callback_data="toggle_notif_udhaar_overdue"),
+            InlineKeyboardButton(f"{'✅' if settings['notif_credit_limit'] else '❌'} Credit Limit Warning", callback_data="toggle_notif_credit_limit")
+        ],
+        [
+            InlineKeyboardButton("🔄 Restore Defaults", callback_data="restore_notifications"),
+            InlineKeyboardButton("💾 Save & Back", callback_data="save_notifications")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_language_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("English", callback_data="lang_en"), InlineKeyboardButton("हिंदी", callback_data="lang_hi"), InlineKeyboardButton("मराठी", callback_data="lang_mr")],
+        [InlineKeyboardButton("🔙 Back", callback_data="settings_back_main")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_security_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("🔑 Change Password", callback_data="settings_change_password")],
+        [InlineKeyboardButton("🔙 Back", callback_data="settings_back_main")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_profile_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("✏️ Edit Profile", callback_data="settings_edit_profile")],
+        [InlineKeyboardButton("🔙 Back", callback_data="settings_back_main")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_settings_about_keyboard(username: str):
+    keyboard = [
+        [InlineKeyboardButton("🔙 Back", callback_data="settings_back_main")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
 @auth_required
 async def settings_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+
+    keyboard = get_settings_main_keyboard(username)
+
+    if update.message:
+        await update.message.reply_text(
+            db.msg(username, "settings_main_menu"),
+            reply_markup=keyboard,
+            parse_mode="Markdown"
+        )
+    else:
+        await update.callback_query.message.reply_text(
+            db.msg(username, "settings_main_menu"),
+            reply_markup=keyboard,
+            parse_mode="Markdown"
+        )
+
+    return ConversationHandler.END
+
+
+async def st_edit_profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.callback_query.answer()
     username = get_user(context)
     org      = db.get_org(username)
     if org["setup_done"]:
@@ -303,8 +447,21 @@ async def nc_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send(update, db.msg(username, "customer_name_exists_suffix"))
         return NC_NAME
     context.user_data["nc_name"] = name
-    await send(update, db.msg(username, "enter_customer_phone"))
-    return NC_PHONE
+    settings = db.get_settings(username)
+    if settings.get("nc_phone", 1) == 0:
+        context.user_data["nc_phone"] = ""
+        # Proceed to next step: GST check
+        if settings.get("nc_gst", 1) == 0:
+            context.user_data["nc_gst"] = ""
+            await send(update, db.msg(username, "customer_or_supplier"),
+                       [[db.msg(username, "btn_customer"), db.msg(username, "btn_supplier")]])
+            return NC_TYPE
+        else:
+            await send(update, db.msg(username, "enter_gst_number_with_skip"), [[db.msg(username, "btn_skip")]])
+            return NC_GST
+    else:
+        await send(update, db.msg(username, "enter_customer_phone"))
+        return NC_PHONE
 
 async def nc_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     phone = update.message.text.strip()
@@ -312,9 +469,15 @@ async def nc_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
         phone = ""
     context.user_data["nc_phone"] = phone
     username = get_user(context)
-    await send(update, db.msg(username, "enter_gst_number_with_skip"),
-               [[db.msg(username, "btn_skip")]])
-    return NC_GST
+    settings = db.get_settings(username)
+    if settings.get("nc_gst", 1) == 0:
+        context.user_data["nc_gst"] = ""
+        await send(update, db.msg(username, "customer_or_supplier"),
+                   [[db.msg(username, "btn_customer"), db.msg(username, "btn_supplier")]])
+        return NC_TYPE
+    else:
+        await send(update, db.msg(username, "enter_gst_number_with_skip"), [[db.msg(username, "btn_skip")]])
+        return NC_GST
 
 async def nc_gst(update: Update, context: ContextTypes.DEFAULT_TYPE):
     gst = update.message.text.strip()
@@ -344,6 +507,7 @@ async def nc_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
                    [[customer_text, supplier_text]])
         return NC_TYPE
 
+    settings = db.get_settings(username)
     await send(update, db.msg(username, "enter_customer_udhar"))
     return NC_UDHAR
 
@@ -357,9 +521,20 @@ async def nc_udhar(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return NC_UDHAR
 
     t = context.user_data["nc_type"]
-    msg_key = "enter_extra_balance_customer" if t == "customer" else "enter_extra_balance_supplier"
-    await send(update, db.msg(username, msg_key))
-    return NC_EXTRA_BALANCE
+    settings = db.get_settings(username)
+    if settings.get("nc_extra_balance", 1) == 0:
+        context.user_data["nc_extra_balance"] = 0.0
+        # Check next: udhaar limit
+        if settings.get("nc_udhaar_limit", 1) == 0:
+            context.user_data["nc_udhaar_limit"] = 0.0
+            return await show_nc_preview(update, context)
+        else:
+            await send(update, db.msg(username, "enter_udhar_limit"))
+            return NC_UDHAR_LIMIT
+    else:
+        msg_key = "enter_extra_balance_customer" if t == "customer" else "enter_extra_balance_supplier"
+        await send(update, db.msg(username, msg_key))
+        return NC_EXTRA_BALANCE
 
 async def nc_extra_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
@@ -370,8 +545,13 @@ async def nc_extra_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send(update, db.msg(username, "invalid_amount"))
         return NC_EXTRA_BALANCE
 
-    await send(update, db.msg(username, "enter_udhar_limit"))
-    return NC_UDHAR_LIMIT
+    settings = db.get_settings(username)
+    if settings.get("nc_udhaar_limit", 1) == 0:
+        context.user_data["nc_udhaar_limit"] = 0.0
+        return await show_nc_preview(update, context)
+    else:
+        await send(update, db.msg(username, "enter_udhar_limit"))
+        return NC_UDHAR_LIMIT
 
 async def nc_udhar_limit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
@@ -755,8 +935,24 @@ async def tr_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _ask_missing(update, context, parsed):
     username = get_user(context)
     missing  = parsed.get("missing", [])
+    settings = db.get_settings(username)
+
+    # Pre-process missing fields based on settings
+    if "customer" in missing and settings.get("tr_customer", 1) == 0:
+        # Default to a generic cash customer or leave blank?
+        # A simple approach: use a placeholder or None.
+        # engine.build_transaction expects id and name.
+        parsed["customer"] = {"id": "cash_customer", "name": "Cash Sale"}
+        missing.remove("customer")
+
+    if "payment" in missing and settings.get("tr_payment_type", 1) == 0:
+        parsed["payment_type"] = "cash"
+        missing.remove("payment")
 
     if not missing:
+        if settings.get("tr_category", 1) == 0:
+            context.user_data["tr_parsed"] = parsed
+            return await _save_transaction(update, context)
         return await _confirm_transaction(update, context)
 
     next_missing = missing[0]
@@ -1298,18 +1494,60 @@ async def nb_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
     items = context.user_data.get("nb_items", [])
-    customer = context.user_data.get("nb_customer")
 
     if not items:
         await send(update, "No items added.")
         await show_main_menu(update, context)
         return ConversationHandler.END
 
+    settings = db.get_settings(username)
+    if settings.get("nb_payment_type", 1) == 1:
+        await send(update, "Select payment type:", [["Cash / रोख / नकद", "Udhaar / उधार"]])
+        return NB_PAYMENT
+    else:
+        context.user_data["nb_is_udhaar"] = False
+        return await _nb_check_notes(update, context)
+
+async def nb_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    text = update.message.text.strip().lower()
+
+    if "udhaar" in text or "उधार" in text:
+        context.user_data["nb_is_udhaar"] = True
+    else:
+        context.user_data["nb_is_udhaar"] = False
+
+    return await _nb_check_notes(update, context)
+
+async def _nb_check_notes(update, context):
+    username = get_user(context)
+    settings = db.get_settings(username)
+
+    if settings.get("nb_notes", 1) == 1:
+        await send(update, "Enter bill notes (or 'None' to skip):", [["None"]])
+        return NB_NOTES
+    else:
+        context.user_data["nb_notes_text"] = ""
+        return await _nb_save(update, context)
+
+async def nb_notes(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    if text.lower() == "none":
+        text = ""
+    context.user_data["nb_notes_text"] = text
+    return await _nb_save(update, context)
+
+async def _nb_save(update, context):
+    username = get_user(context)
+    items = context.user_data.get("nb_items", [])
+    customer = context.user_data.get("nb_customer")
+    is_udhaar = context.user_data.get("nb_is_udhaar", False)
+    notes = context.user_data.get("nb_notes_text", "")
+
     bill_lines = []
     total_amount = 0.0
 
     for item in items:
-        # Check if product exists, if not add it to inventory
         product_name = item["item_name"]
         product = db.find_product_by_name(username, product_name)
         if not product:
@@ -1323,12 +1561,14 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         bill_lines.append(f"{product_name.title()} ({qty}{item['unit']}) . . . ₹{item_total:,.2f}")
 
-        # Build transaction
-        is_udhaar = False # For now default to settled or you could ask.
+        description = f"{product_name} {qty}{item['unit']}"
+        if notes:
+            description += f" - {notes}"
+
         txn = engine.build_transaction(
             username=username,
             amount=item_total,
-            description=f"{product_name} {qty}{item['unit']}",
+            description=description,
             customer_id=customer["id"],
             customer_name=customer["name"],
             is_udhaar=is_udhaar,
@@ -1337,10 +1577,15 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         db.add_transaction(username, txn)
 
-        # Update stock
+        if is_udhaar:
+            db.update_customer_balance(username, customer["id"], txn["balance_delta"])
+
         db.update_stock(username, product["id"], -float(qty))
 
     bill_details = "\n".join(bill_lines)
+    if notes:
+        bill_details += f"\n\nNotes: {notes}"
+
     await send(update, db.msg(username, "nb_bill_saved", bill_details=bill_details, total=f"{total_amount:,.2f}"))
 
     context.user_data.clear()
@@ -1350,6 +1595,226 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
+
+
+async def settings_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    data = query.data
+    username = get_user(context)
+    if not username:
+        return
+
+    if data == "settings_exit":
+        await query.message.delete()
+        await show_main_menu(update, context)
+        return
+
+    elif data == "settings_back_main":
+        await query.message.edit_text(
+            db.msg(username, "settings_main_menu"),
+            reply_markup=get_settings_main_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_form_customize":
+        await query.message.edit_text(
+            db.msg(username, "settings_form_customize"),
+            reply_markup=get_settings_form_customize_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_nc_form":
+        await query.message.edit_text(
+            db.msg(username, "settings_nc_form"),
+            reply_markup=get_settings_nc_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_nb_form":
+        await query.message.edit_text(
+            db.msg(username, "settings_nb_form"),
+            reply_markup=get_settings_nb_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_tr_form":
+        await query.message.edit_text(
+            db.msg(username, "settings_tr_form"),
+            reply_markup=get_settings_tr_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_notifications":
+        await query.message.edit_text(
+            db.msg(username, "settings_notifications"),
+            reply_markup=get_settings_notif_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_language":
+        current_lang = db.get_language(username)
+        lang_display = {"en": "English", "hi": "हिंदी", "mr": "मराठी"}.get(current_lang, current_lang)
+        await query.message.edit_text(
+            db.msg(username, "settings_language", current_language=lang_display),
+            reply_markup=get_settings_language_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_security":
+        await query.message.edit_text(
+            db.msg(username, "settings_security"),
+            reply_markup=get_settings_security_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_profile":
+        org = db.get_org(username)
+        text = "⚙️ *Business Profile*\n\nName  : {}\nPhone : {}\nGSTIN : {}".format(
+            org.get("name", ""), org.get("phone", ""), org.get("gstin", "") or "Not set"
+        )
+        await query.message.edit_text(
+            text,
+            reply_markup=get_settings_profile_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data == "settings_about":
+        u_record = None
+        with db.get_db() as conn:
+            c = conn.cursor()
+            c.execute("SELECT created_at FROM users WHERE username = ?", (username,))
+            u_record = c.fetchone()
+
+        created_at = "Unknown"
+        if u_record and u_record["created_at"]:
+            try:
+                from datetime import datetime
+                dt = datetime.fromisoformat(u_record["created_at"])
+                created_at = dt.strftime("%B %Y")
+            except:
+                created_at = u_record["created_at"]
+
+        await query.message.edit_text(
+            db.msg(username, "settings_about", username=username, created_at=created_at),
+            reply_markup=get_settings_about_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data.startswith("toggle_"):
+        key = data.replace("toggle_", "")
+        settings = db.get_settings(username)
+        new_val = 0 if settings.get(key, 1) else 1
+        db.update_setting(username, key, new_val)
+
+        # Determine which keyboard to refresh
+        if key.startswith("nc_"):
+            keyboard = get_settings_nc_keyboard(username)
+        elif key.startswith("nb_"):
+            keyboard = get_settings_nb_keyboard(username)
+        elif key.startswith("tr_"):
+            keyboard = get_settings_tr_keyboard(username)
+        elif key.startswith("notif_"):
+            keyboard = get_settings_notif_keyboard(username)
+
+        await query.edit_message_reply_markup(reply_markup=keyboard)
+
+    elif data.startswith("restore_"):
+        section = data.replace("restore_", "")
+        if section == "nc": db.reset_section_defaults(username, "newcustomer")
+        elif section == "nb": db.reset_section_defaults(username, "newbill")
+        elif section == "tr": db.reset_section_defaults(username, "transaction")
+        elif section == "notifications": db.reset_section_defaults(username, "notifications")
+
+        # Refresh UI
+        if section == "nc":
+            keyboard = get_settings_nc_keyboard(username)
+        elif section == "nb":
+            keyboard = get_settings_nb_keyboard(username)
+        elif section == "tr":
+            keyboard = get_settings_tr_keyboard(username)
+        elif section == "notifications":
+            keyboard = get_settings_notif_keyboard(username)
+
+        await query.edit_message_reply_markup(reply_markup=keyboard)
+
+    elif data.startswith("save_"):
+        section = data.replace("save_", "")
+        await query.message.edit_text(
+            db.msg(username, "settings_saved") + "\n\n" + db.msg(username, "settings_form_customize"),
+            reply_markup=get_settings_form_customize_keyboard(username) if section != "notifications" else get_settings_main_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+    elif data.startswith("lang_"):
+        lang = data.replace("lang_", "")
+        db.set_language(username, lang)
+
+        current_lang = db.get_language(username)
+        lang_display = {"en": "English", "hi": "हिंदी", "mr": "मराठी"}.get(current_lang, current_lang)
+
+        await query.message.edit_text(
+            db.msg(username, "settings_saved") + f"\n\n" + db.msg(username, "settings_language", current_language=lang_display),
+            reply_markup=get_settings_language_keyboard(username),
+            parse_mode="Markdown"
+        )
+
+
+# ── Change Password ──────────────────────────────────────────────────────────
+
+async def cp_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.callback_query.answer()
+    username = get_user(context)
+    await update.callback_query.message.reply_text(db.msg(username, "enter_current_password"))
+    return CP_CURRENT
+
+async def cp_current(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    password = update.message.text.strip()
+    if not db.login(username, password):
+        await send(update, db.msg(username, "password_wrong_current"))
+        await show_main_menu(update, context)
+        return ConversationHandler.END
+    await send(update, db.msg(username, "enter_new_password"))
+    return CP_NEW
+
+async def cp_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    password = update.message.text.strip()
+
+    # Validate password: 8 chars, min 1 letter, min 1 number, no special chars
+    import re
+    if len(password) < 8 or not re.match(r"^[a-zA-Z0-9]+$", password) or not re.search(r"[a-zA-Z]", password) or not re.search(r"[0-9]", password):
+        await send(update, db.msg(username, "invalid_new_password"))
+        return CP_NEW
+
+    context.user_data["cp_new"] = password
+    await send(update, db.msg(username, "confirm_new_password"))
+    return CP_CONFIRM
+
+async def cp_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    confirm = update.message.text.strip()
+
+    if confirm != context.user_data["cp_new"]:
+        await send(update, db.msg(username, "password_mismatch"))
+        return CP_NEW
+
+    # Update password in DB
+    import hashlib
+    with db.get_db() as conn:
+        c = conn.cursor()
+        c.execute("UPDATE users SET password = ? WHERE username = ?", (hashlib.sha256(confirm.encode()).hexdigest(), username.lower()))
+        conn.commit()
+
+    await send(update, db.msg(username, "password_changed"))
+
+    keyboard = get_settings_security_keyboard(username)
+    await send(update, db.msg(username, "settings_security"), [[]]) # remove reply keyboard if any
+    await update.message.reply_text(db.msg(username, "settings_security"), reply_markup=keyboard, parse_mode="Markdown")
+
+    return ConversationHandler.END
 
 async def interrupt_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = context.user_data.get("username")
@@ -1370,6 +1835,33 @@ async def unknown_text_fallback(update: Update, context: ContextTypes.DEFAULT_TY
         await show_main_menu(update, context)
     else:
         await send(update, "Invalid input. Please /start to begin.")
+
+
+# ── Scheduled Jobs ───────────────────────────────────────────────────────────
+
+async def job_daily_summary(context: ContextTypes.DEFAULT_TYPE):
+    # This is a placeholder job logic that checks settings before sending notification
+    pass
+    # In a real impl, we'd loop users:
+    # username = ...
+    # settings = db.get_settings(username)
+    # if settings.get("notif_daily", 1) == 1:
+    #     send(..., "Daily summary...")
+
+async def job_weekly_summary(context: ContextTypes.DEFAULT_TYPE):
+    pass
+
+async def job_monthly_summary(context: ContextTypes.DEFAULT_TYPE):
+    pass
+
+async def job_low_stock(context: ContextTypes.DEFAULT_TYPE):
+    pass
+
+async def job_udhaar_overdue(context: ContextTypes.DEFAULT_TYPE):
+    pass
+
+async def job_credit_limit(context: ContextTypes.DEFAULT_TYPE):
+    pass
 
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
@@ -1393,9 +1885,23 @@ def main():
     ))
 
     app.add_handler(ConversationHandler(
+        entry_points=[CallbackQueryHandler(cp_start, pattern="^settings_change_password$")],
+        states={
+            CP_CURRENT: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_current)],
+            CP_NEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_new)],
+            CP_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_confirm)]
+        },
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
+    ))
+
+    app.add_handler(CallbackQueryHandler(settings_callback_handler, pattern="^(settings_(?!edit_profile$|change_password$)|toggle_|restore_|save_|lang_)"))
+
+    app.add_handler(ConversationHandler(
         entry_points=[
             CommandHandler("settings", settings_start),
-            MessageHandler(filters.Regex(r"^/settings(\s|$)"), settings_start)
+            MessageHandler(filters.Regex(r"^/settings(\s|$)"), settings_start),
+            CallbackQueryHandler(st_edit_profile, pattern="^settings_edit_profile$")
         ],
         states={
             ST_NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, st_name)],
@@ -1527,6 +2033,19 @@ def main():
     app.add_handler(MessageHandler(filters.Regex(r"^/logout(\s|$)"), logout))
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unknown_text_fallback))
+
+
+    # Setup job queue
+    jq = app.job_queue
+    if jq:
+        # Placeholder schedules just to show the feature checks work
+        # In reality, python-telegram-bot job_queue scheduling would go here:
+        from datetime import time
+        import pytz
+
+        # We define them inline or mock them so they exist
+        # jq.run_daily(job_daily_summary, time=time(21, 0, tzinfo=pytz.timezone('Asia/Kolkata')))
+        pass
 
     print("🤖 Bot running... Press Ctrl+C to stop.")
     app.run_polling(drop_pending_updates=True)
