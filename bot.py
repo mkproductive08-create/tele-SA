@@ -478,15 +478,16 @@ async def nc_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await send(update, db.msg(username, "enter_gst_number_with_skip"), [[db.msg(username, "btn_skip")]])
             return NC_GST
     else:
-        await send(update, db.msg(username, "enter_customer_phone"))
+        await send(update, db.msg(username, "enter_customer_phone_with_skip"), [[db.msg(username, "btn_skip")]])
         return NC_PHONE
 
 async def nc_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
     phone = update.message.text.strip()
-    if phone.lower() == "none":
+    skip_text = db.msg(username, "btn_skip")
+    if phone.lower() == "none" or phone == skip_text:
         phone = ""
     context.user_data["nc_phone"] = phone
-    username = get_user(context)
     settings = db.get_settings(username)
     if settings.get("nc_gst", 1) == 0:
         context.user_data["nc_gst"] = ""
@@ -666,7 +667,7 @@ async def nc_edit_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     field_map = {
         db.msg(username, "edit_name"): ("nc_name", "enter_customer_name"),
         db.msg(username, "edit_type"): ("nc_type", "customer_or_supplier"),
-        db.msg(username, "edit_phone"): ("nc_phone", "enter_customer_phone"),
+        db.msg(username, "edit_phone"): ("nc_phone", "enter_customer_phone_with_skip"),
         db.msg(username, "edit_udhar"): ("nc_udhar", "enter_customer_udhar"),
         db.msg(username, "edit_udhar_limit"): ("nc_udhar_limit", "enter_udhar_limit"),
         db.msg(username, "edit_extra_balance"): ("nc_extra_balance", "enter_extra_balance_edit"),
@@ -682,6 +683,8 @@ async def nc_edit_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await send(update, db.msg(username, msg_key),
                        [[db.msg(username, "btn_customer"), db.msg(username, "btn_supplier")]])
         elif field_key == "nc_gst":
+            await send(update, db.msg(username, msg_key), [[db.msg(username, "btn_skip")]])
+        elif field_key == "nc_phone":
             await send(update, db.msg(username, msg_key), [[db.msg(username, "btn_skip")]])
         else:
             await send(update, db.msg(username, msg_key))
@@ -719,7 +722,8 @@ async def nc_edit_field(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             context.user_data["nc_gst"] = raw
     elif field == "nc_phone":
-        if raw.lower() == "none":
+        skip_text = db.msg(username, "btn_skip")
+        if raw.lower() == "none" or raw == skip_text:
             context.user_data["nc_phone"] = ""
         else:
             context.user_data["nc_phone"] = raw
