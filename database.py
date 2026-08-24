@@ -73,6 +73,7 @@ def _init_db():
                 name TEXT,
                 phone TEXT,
                 gstin TEXT,
+                category TEXT,
                 setup_done INTEGER,
                 FOREIGN KEY (username) REFERENCES users(username)
             )
@@ -133,6 +134,10 @@ def _init_db():
             pass
         try:
             c.execute("ALTER TABLE customers ADD COLUMN extra_balance REAL DEFAULT 0.0")
+        except:
+            pass
+        try:
+            c.execute("ALTER TABLE clients ADD COLUMN category TEXT DEFAULT ''")
         except:
             pass
 
@@ -313,9 +318,9 @@ def signup(username: str, phone: str, email: str, password: str, city: str, lang
             """, (key, phone, email, _hash(password), language, city, datetime.now().isoformat()))
 
             c.execute("""
-                INSERT INTO clients (username, name, phone, gstin, setup_done)
-                VALUES (?, ?, ?, ?, ?)
-            """, (key, "", "", "", 0))
+                INSERT INTO clients (username, name, phone, gstin, category, setup_done)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (key, "", "", "", "", 0))
         except sqlite3.IntegrityError:
             return False
     return True
@@ -382,25 +387,26 @@ def should_reauth(username: str) -> bool:
 def get_org(username: str) -> dict:
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT name, phone, gstin, setup_done FROM clients WHERE username = ?", (username.lower(),))
+        c.execute("SELECT name, phone, gstin, category, setup_done FROM clients WHERE username = ?", (username.lower(),))
         row = c.fetchone()
         if row:
             return {
                 "name": row["name"],
                 "phone": row["phone"],
                 "gstin": row["gstin"],
+                "category": row["category"] if "category" in row.keys() else "",
                 "setup_done": bool(row["setup_done"])
             }
         return {"name": "", "phone": "", "gstin": "", "setup_done": False}
 
-def save_org(username: str, name: str, phone: str, gstin: str) -> None:
+def save_org(username: str, name: str, phone: str, gstin: str, category: str = "") -> None:
     with get_db() as conn:
         c = conn.cursor()
         c.execute("""
             UPDATE clients
-            SET name = ?, phone = ?, gstin = ?, setup_done = 1
+            SET name = ?, phone = ?, gstin = ?, category = ?, setup_done = 1
             WHERE username = ?
-        """, (name, phone, gstin, username.lower()))
+        """, (name, phone, gstin, category, username.lower()))
 
 def is_setup_done(username: str) -> bool:
     with get_db() as conn:
