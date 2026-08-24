@@ -19,11 +19,12 @@ SU_USER, SU_PHONE, SU_EMAIL, SU_PASS = 4, 5, 6, 7
 SU_ORG, SU_GST, SU_GSTIN = 8, 9, 10
 SU_STATE = 11
 SU_CITY = 12
+SU_CATEGORY = 13
 NC_NAME, NC_PHONE, NC_TYPE, NC_GST = 20, 21, 22, 23
 NC_UDHAR, NC_EXTRA_BALANCE, NC_UDHAR_LIMIT, NC_PREVIEW, NC_CANCEL_CONFIRM, NC_EDIT_CHOICE, NC_EDIT_FIELD = 90, 91, 92, 93, 94, 95, 96
 TR_INPUT, TR_MISSING, TR_STOCK_CONFIRM = 30, 31, 32
 TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
-ST_NAME, ST_PHONE, ST_GST, ST_GSTIN = 40, 41, 42, 43
+ST_NAME, ST_PHONE, ST_GST, ST_GSTIN, ST_CATEGORY = 40, 41, 42, 43, 44
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
 NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING, NB_PAYMENT, NB_NOTES = 70, 71, 72, 73, 74, 75, 76
@@ -226,10 +227,21 @@ async def su_pass(update: Update, context: ContextTypes.DEFAULT_TYPE):
     phone    = context.user_data["su_phone"]
     city     = context.user_data.get("su_city", "")
     db.signup(username, phone, context.user_data["su_email"], password, city, lang)
-    # Save org with phone already filled
+    # Save org with phone already filled (without category for now)
     db.save_org(username, context.user_data.get("su_org", ""), phone, "")
     db.bind_telegram_id(username, update.effective_user.id)
     context.user_data["username"] = username.lower()
+
+    # Prompt for shop category
+    await send(update, db.msg(username, "enter_shop_category"), [["Pharma", "Kirana"], ["Restaurant", "Retail Shop"], ["Other"]])
+    return SU_CATEGORY
+
+async def su_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    category = update.message.text.strip()
+    org      = db.get_org(username)
+    db.save_org(username, org["name"], org["phone"], org["gstin"], category)
+
     await send(update, db.msg(username, "signup_success", username=username))
     await show_main_menu(update, context)
     return ConversationHandler.END
@@ -419,14 +431,20 @@ async def st_gst(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message.text.strip().lower() == "yes":
         await send(update, db.msg(username, "enter_gstin"))
         return ST_GSTIN
-    db.save_org(username, context.user_data["st_name"], context.user_data["st_phone"], "")
-    await send(update, db.msg(username, "settings_saved"))
-    await show_main_menu(update, context)
-    return ConversationHandler.END
+    context.user_data["st_gstin"] = ""
+    await send(update, db.msg(username, "enter_shop_category"), [["Pharma", "Kirana"], ["Restaurant", "Retail Shop"], ["Other"]])
+    return ST_CATEGORY
 
 async def st_gstin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
-    db.save_org(username, context.user_data["st_name"], context.user_data["st_phone"], update.message.text.strip())
+    context.user_data["st_gstin"] = update.message.text.strip()
+    await send(update, db.msg(username, "enter_shop_category"), [["Pharma", "Kirana"], ["Restaurant", "Retail Shop"], ["Other"]])
+    return ST_CATEGORY
+
+async def st_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    username = get_user(context)
+    category = update.message.text.strip()
+    db.save_org(username, context.user_data["st_name"], context.user_data["st_phone"], context.user_data["st_gstin"], category)
     await send(update, db.msg(username, "settings_saved"))
     await show_main_menu(update, context)
     return ConversationHandler.END
@@ -1879,6 +1897,7 @@ def main():
             SU_STATE:    [MessageHandler(filters.TEXT & ~filters.COMMAND, su_state)],
             SU_CITY:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_city)],
             SU_PASS:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_pass)],
+            SU_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, su_category)],
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1904,10 +1923,11 @@ def main():
             CallbackQueryHandler(st_edit_profile, pattern="^settings_edit_profile$")
         ],
         states={
-            ST_NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, st_name)],
-            ST_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_phone)],
-            ST_GST:   [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gst)],
-            ST_GSTIN: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gstin)],
+            ST_NAME:     [MessageHandler(filters.TEXT & ~filters.COMMAND, st_name)],
+            ST_PHONE:    [MessageHandler(filters.TEXT & ~filters.COMMAND, st_phone)],
+            ST_GST:      [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gst)],
+            ST_GSTIN:    [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gstin)],
+            ST_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_category)],
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True

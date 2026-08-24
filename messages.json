@@ -129,7 +129,8 @@
         "enter_current_password": "🔑 Enter your current password:",
         "enter_new_password": "🔑 Enter new password (8 chars, letters + numbers):",
         "confirm_new_password": "🔑 Confirm new password:",
-        "invalid_new_password": "❌ Password must be at least 8 chars, and contain both letters and numbers (no special characters)."
+        "invalid_new_password": "❌ Password must be at least 8 chars, and contain both letters and numbers (no special characters).",
+        "enter_shop_category": "🏪 Select Shop Category:"
     },
     "hi": {
         "welcome": "👋 *बुककीपिंग बॉट* में आपका स्वागत है\nभाषा चुनें:",
@@ -259,7 +260,8 @@
         "enter_current_password": "🔑 अपना वर्तमान पासवर्ड दर्ज करें:",
         "enter_new_password": "🔑 नया पासवर्ड दर्ज करें (8 अक्षर, अक्षर + संख्याएं):",
         "confirm_new_password": "🔑 नए पासवर्ड की पुष्टि करें:",
-        "invalid_new_password": "❌ पासवर्ड कम से कम 8 अक्षरों का होना चाहिए, और इसमें अक्षर और संख्याएँ दोनों होनी चाहिए (कोई विशेष वर्ण नहीं)।"
+        "invalid_new_password": "❌ पासवर्ड कम से कम 8 अक्षरों का होना चाहिए, और इसमें अक्षर और संख्याएँ दोनों होनी चाहिए (कोई विशेष वर्ण नहीं)।",
+        "enter_shop_category": "🏪 दुकान की श्रेणी चुनें:"
     },
     "mr": {
         "welcome": "👋 *बुककीपिंग बॉट* मध्ये आपले स्वागत आहे\nभाषा निवडा:",
@@ -389,6 +391,7 @@
         "enter_current_password": "🔑 तुमचा सध्याचा पासवर्ड प्रविष्ट करा:",
         "enter_new_password": "🔑 नवीन पासवर्ड प्रविष्ट करा (8 अक्षरे, अक्षरे + संख्या):",
         "confirm_new_password": "🔑 नवीन पासवर्डची पुष्टी करा:",
-        "invalid_new_password": "❌ पासवर्ड किमान 8 अक्षरांचा असावा, आणि त्यात अक्षरे आणि संख्या दोन्ही असाव्यात (कोणतीही विशेष अक्षरे नाहीत)."
+        "invalid_new_password": "❌ पासवर्ड किमान 8 अक्षरांचा असावा, आणि त्यात अक्षरे आणि संख्या दोन्ही असाव्यात (कोणतीही विशेष अक्षरे नाहीत).",
+        "enter_shop_category": "🏪 दुकानाची श्रेणी निवडा:"
     }
 }
