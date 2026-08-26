@@ -2,6 +2,7 @@ import json
 import os
 import hashlib
 import sqlite3
+import config
 import shutil
 from datetime import datetime
 from contextlib import contextmanager
@@ -67,6 +68,23 @@ def _init_db():
                 telegram_id INTEGER
             )
         """)
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN is_suspended INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN is_whitelisted INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN temp_password TEXT")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN temp_password_expiry TEXT")
+        except sqlite3.OperationalError:
+            pass
+
         c.execute("""
             CREATE TABLE IF NOT EXISTS clients (
                 username TEXT PRIMARY KEY,
@@ -334,10 +352,25 @@ def login(username: str, password: str) -> bool:
     key = username.lower()
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT password FROM users WHERE username = ?", (key,))
+        c.execute("SELECT password, temp_password, temp_password_expiry FROM users WHERE username = ?", (key,))
         row = c.fetchone()
-        if not row or row["password"] != _hash(password):
+
+        if not row:
             return False
+
+        is_valid = False
+        hashed_pwd = _hash(password)
+
+        if row["password"] == hashed_pwd:
+            is_valid = True
+        elif row["temp_password"] == hashed_pwd:
+            expiry = row["temp_password_expiry"]
+            if expiry and datetime.fromisoformat(expiry) > datetime.now():
+                is_valid = True
+
+        if not is_valid:
+            return False
+
 
         c.execute("UPDATE users SET last_login = ? WHERE username = ?", (datetime.now().isoformat(), key))
     return True
@@ -360,6 +393,8 @@ def logout_user(username: str) -> None:
         c.execute("UPDATE users SET telegram_id = NULL WHERE username = ?", (username.lower(),))
 
 def should_reauth(username: str) -> bool:
+    if is_whitelisted(username):
+        return False
     today = datetime.now()
     if today.day != 8:
         return False
@@ -680,3 +715,59 @@ def reset_section_defaults(username: str, section: str) -> None:
             c = conn.cursor()
             c.execute(f"UPDATE user_settings SET {updates} WHERE username = ?", (uname,))
             conn.commit()
+
+
+def is_suspended(username: str) -> bool:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT is_suspended FROM users WHERE username = ?", (username.lower(),))
+        row = c.fetchone()
+        return bool(row["is_suspended"]) if row else False
+
+def set_suspended(username: str, status: int) -> bool:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("UPDATE users SET is_suspended = ? WHERE username = ?", (status, username.lower()))
+        return c.rowcount > 0
+
+def is_whitelisted(username: str) -> bool:
+    if username.lower() in [u.lower() for u in getattr(config, "WHITELISTED_USERS", [])]:
+        return True
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT is_whitelisted FROM users WHERE username = ?", (username.lower(),))
+        row = c.fetchone()
+        return bool(row["is_whitelisted"]) if row else False
+
+def set_whitelisted(username: str, status: int) -> bool:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("UPDATE users SET is_whitelisted = ? WHERE username = ?", (status, username.lower()))
+        return c.rowcount > 0
+
+def set_temp_password(username: str, password: str, expiry_iso: str) -> bool:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("UPDATE users SET temp_password = ?, temp_password_expiry = ? WHERE username = ?",
+                  (_hash(password), expiry_iso, username.lower()))
+        return c.rowcount > 0
+
+def get_total_users() -> int:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) as count FROM users")
+        row = c.fetchone()
+        return row["count"] if row else 0
+
+def get_active_users_count() -> int:
+    today = datetime.now()
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) as count FROM users WHERE last_login IS NOT NULL")
+        return c.fetchone()["count"]
+
+def get_all_users() -> list:
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT username, telegram_id FROM users")
+        return [{"username": row["username"], "telegram_id": row["telegram_id"]} for row in c.fetchall()]

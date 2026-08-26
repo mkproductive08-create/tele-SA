@@ -1,4 +1,10 @@
 import sys, os
+import psutil
+from datetime import timedelta
+from config import ADMIN_KEY, ADMIN_TELEGRAM_ID
+import string
+import random
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardMarkup, InlineKeyboardButton
@@ -14,6 +20,7 @@ from config import BOT_TOKEN
 # ── States ────────────────────────────────────────────────────────────────────
 CP_CURRENT, CP_NEW, CP_CONFIRM = 200, 201, 202
 LANG_SELECT = 0
+ADMIN_PANEL, ADMIN_ACTION = 80, 81
 AUTH_CHOICE, LOGIN_USER, LOGIN_PASS = 1, 2, 3
 SU_USER, SU_PHONE, SU_EMAIL, SU_PASS = 4, 5, 6, 7
 SU_ORG, SU_GST, SU_GSTIN = 8, 9, 10
@@ -90,6 +97,9 @@ def auth_required(func):
         if not username:
             await send(update, "🔒 Please /start to login.")
             return ConversationHandler.END
+        if db.is_suspended(username):
+            await send(update, "🚫 Your account has been suspended.")
+            return ConversationHandler.END
         if db.should_reauth(username):
             db.logout_user(username)
             context.user_data.clear()
@@ -148,6 +158,9 @@ async def login_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = update.message.text.strip()
     if not db.user_exists(username):
         await send(update, m["user_not_found"])
+        return LOGIN_USER
+    if db.is_suspended(username):
+        await send(update, "🚫 Your account has been suspended.")
         return LOGIN_USER
     context.user_data["login_username"] = username.lower()
     await send(update, m["enter_password"])
@@ -1885,11 +1898,163 @@ async def job_udhaar_overdue(context: ContextTypes.DEFAULT_TYPE):
 async def job_credit_limit(context: ContextTypes.DEFAULT_TYPE):
     pass
 
+
+# ── Admin Panel ─────────────────────────────────────────────────────────────
+
+async def admin_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    if text == ADMIN_KEY:
+        if update.effective_user.id != ADMIN_TELEGRAM_ID:
+            return ConversationHandler.END  # Ignore completely
+        return await show_admin_panel(update, context)
+    return ConversationHandler.END
+
+async def show_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [InlineKeyboardButton("System Status", callback_data="admin_system_status")],
+        [InlineKeyboardButton("User Management", callback_data="admin_user_management")],
+        [InlineKeyboardButton("Password Reset", callback_data="admin_password_reset")],
+        [InlineKeyboardButton("Analytics", callback_data="admin_analytics")],
+        [InlineKeyboardButton("System Actions", callback_data="admin_system_actions")],
+        [InlineKeyboardButton("Whitelist", callback_data="admin_whitelist")],
+        [InlineKeyboardButton("Suspend User", callback_data="admin_suspend_user")],
+        [InlineKeyboardButton("Exit Admin", callback_data="admin_exit")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    msg = "🔐 *Admin Panel*"
+    if update.callback_query:
+        await update.callback_query.message.edit_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
+    else:
+        await send(update, msg, reply_markup=reply_markup)
+    return ADMIN_PANEL
+
+async def admin_panel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+
+    if data == "admin_exit":
+        await query.message.delete()
+        if get_user(context):
+            await show_main_menu(update, context)
+        return ConversationHandler.END
+
+    elif data == "admin_system_status":
+        mem = psutil.virtual_memory()
+        cpu = psutil.cpu_percent(interval=0.1)
+
+        # Calculate uptime
+        global START_TIME
+        try:
+            uptime = datetime.now() - START_TIME
+        except NameError:
+            START_TIME = datetime.now()
+            uptime = timedelta(0)
+
+        status_msg = f"🖥 *System Status*\n\nRAM: {mem.percent}%\nCPU: {cpu}%\nUptime: {str(uptime).split('.')[0]}"
+        keyboard = [[InlineKeyboardButton("Back", callback_data="admin_back")]]
+        await query.message.edit_text(status_msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+        return ADMIN_PANEL
+
+    elif data == "admin_user_management":
+        total_users = db.get_total_users()
+        active_users = db.get_active_users_count()
+        all_users = db.get_all_users()
+
+        lines = [f"👥 *User Management*\n",
+                 f"Total Users: {total_users}",
+                 f"Active Users (have logged in): {active_users}\n",
+                 "User List:"]
+        for u in all_users:
+            lines.append(f"• {u['username']} (ID: {u['telegram_id']})")
+
+        text = "\n".join(lines)
+        if len(text) > 4000:
+            text = text[:4000] + "... (truncated)"
+
+        keyboard = [[InlineKeyboardButton("Back", callback_data="admin_back")]]
+        await query.message.edit_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+        return ADMIN_PANEL
+
+    elif data == "admin_password_reset":
+        context.user_data["admin_action"] = "password_reset"
+        keyboard = [[InlineKeyboardButton("Cancel", callback_data="admin_back")]]
+        await query.message.edit_text("Enter username for password reset:", reply_markup=InlineKeyboardMarkup(keyboard))
+        return ADMIN_ACTION
+
+    elif data == "admin_whitelist":
+        context.user_data["admin_action"] = "whitelist"
+        keyboard = [[InlineKeyboardButton("Cancel", callback_data="admin_back")]]
+        await query.message.edit_text("Enter username to toggle whitelist status:", reply_markup=InlineKeyboardMarkup(keyboard))
+        return ADMIN_ACTION
+
+    elif data == "admin_suspend_user":
+        context.user_data["admin_action"] = "suspend_user"
+        keyboard = [[InlineKeyboardButton("Cancel", callback_data="admin_back")]]
+        await query.message.edit_text("Enter username to toggle suspend status:", reply_markup=InlineKeyboardMarkup(keyboard))
+        return ADMIN_ACTION
+
+    elif data == "admin_back":
+        return await show_admin_panel(update, context)
+
+    else:
+        keyboard = [[InlineKeyboardButton("Back", callback_data="admin_back")]]
+        await query.message.edit_text("Feature not implemented yet.", reply_markup=InlineKeyboardMarkup(keyboard))
+        return ADMIN_PANEL
+
+async def admin_action_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    action = context.user_data.get("admin_action")
+
+    if text.lower() == "/cancel" or text.lower() == "cancel":
+        return await show_admin_panel(update, context)
+
+    if action == "password_reset":
+        if not db.user_exists(text):
+            await send(update, "User not found. Try again or /cancel.")
+            return ADMIN_ACTION
+
+        # Generate 8 char password
+        chars = string.ascii_letters + string.digits
+        temp_pwd = ''.join(random.choice(chars) for _ in range(8))
+        expiry = (datetime.now() + timedelta(minutes=20)).isoformat()
+
+        db.set_temp_password(text, temp_pwd, expiry)
+        await send(update, f"✅ Temporary password set for {text}:\n`{temp_pwd}`\n\nValid for 20 minutes.", parse_mode="Markdown")
+        return await show_admin_panel(update, context)
+
+    elif action == "whitelist":
+        if not db.user_exists(text):
+            await send(update, "User not found. Try again or /cancel.")
+            return ADMIN_ACTION
+
+        current = db.is_whitelisted(text)
+        db.set_whitelisted(text, 0 if current else 1)
+        status = "removed from" if current else "added to"
+        await send(update, f"✅ User {text} {status} whitelist.")
+        return await show_admin_panel(update, context)
+
+    elif action == "suspend_user":
+        if not db.user_exists(text):
+            await send(update, "User not found. Try again or /cancel.")
+            return ADMIN_ACTION
+
+        current = db.is_suspended(text)
+        db.set_suspended(text, 0 if current else 1)
+        status = "unsuspended" if current else "suspended"
+        await send(update, f"✅ User {text} has been {status}.")
+        return await show_admin_panel(update, context)
+
+    return ADMIN_ACTION
+
+START_TIME = datetime.now()
+
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("start", start)],
+        entry_points=[CommandHandler("start", start), MessageHandler(filters.Regex(f"^{ADMIN_KEY}$"), admin_trigger)],
         states={
             LANG_SELECT: [MessageHandler(filters.TEXT & ~filters.COMMAND, lang_select)],
             AUTH_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, auth_choice)],
@@ -1902,6 +2067,8 @@ def main():
             SU_CITY:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_city)],
             SU_PASS:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_pass)],
             SU_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, su_category)],
+            ADMIN_PANEL: [CallbackQueryHandler(admin_panel_callback)],
+            ADMIN_ACTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_action_input)]
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1913,6 +2080,7 @@ def main():
             CP_CURRENT: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_current)],
             CP_NEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_new)],
             CP_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, cp_confirm)]
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1932,6 +2100,7 @@ def main():
             ST_GST:      [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gst)],
             ST_GSTIN:    [MessageHandler(filters.TEXT & ~filters.COMMAND, st_gstin)],
             ST_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_category)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1954,6 +2123,7 @@ def main():
             NC_CANCEL_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_cancel_confirm)],
             NC_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_choice)],
             NC_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, nc_edit_field)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1970,6 +2140,7 @@ def main():
             TR_INLINE_CUST_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_inline_cust_phone)],
             TR_INLINE_CUST_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_inline_cust_type)],
             TR_STOCK_CONFIRM:     [MessageHandler(filters.TEXT & ~filters.COMMAND, tr_stock_confirm)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -1986,6 +2157,7 @@ def main():
             NB_NEW_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_new_type)],
             NB_INPUT:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_input)],
             NB_MISSING:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_missing)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -2000,6 +2172,7 @@ def main():
             INV_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_choice)],
             INV_NAME:   [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_name)],
             INV_STOCK:  [MessageHandler(filters.TEXT & ~filters.COMMAND, inv_stock)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -2012,6 +2185,7 @@ def main():
         ],
         states={
             SETTLE_ID: [MessageHandler(filters.TEXT & ~filters.COMMAND, settle_id)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -2030,6 +2204,7 @@ def main():
             CU_DETAIL: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_detail_action)],
             CU_EDIT_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_choice)],
             CU_EDIT_FIELD: [MessageHandler(filters.TEXT & ~filters.COMMAND, cu_edit_field)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -2045,6 +2220,7 @@ def main():
         ],
         states={
             LD_CUST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, ledger_customer)],
+
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
