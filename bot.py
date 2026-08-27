@@ -2054,7 +2054,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("start", start), MessageHandler(filters.Regex(f"^{ADMIN_KEY}$"), admin_trigger)],
+        entry_points=[CommandHandler("start", start)],
         states={
             LANG_SELECT: [MessageHandler(filters.TEXT & ~filters.COMMAND, lang_select)],
             AUTH_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, auth_choice)],
@@ -2067,8 +2067,6 @@ def main():
             SU_CITY:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_city)],
             SU_PASS:     [MessageHandler(filters.TEXT & ~filters.COMMAND, su_pass)],
             SU_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, su_category)],
-            ADMIN_PANEL: [CallbackQueryHandler(admin_panel_callback)],
-            ADMIN_ACTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_action_input)]
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
         allow_reentry=True
@@ -2231,6 +2229,15 @@ def main():
 
     app.add_handler(CommandHandler("logout",      logout))
     app.add_handler(MessageHandler(filters.Regex(r"^/logout(\s|$)"), logout))
+    app.add_handler(ConversationHandler(
+        entry_points=[MessageHandler(filters.Text([ADMIN_KEY]), admin_trigger)],
+        states={
+            ADMIN_PANEL: [CallbackQueryHandler(admin_panel_callback)],
+            ADMIN_ACTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_action_input)]
+        },
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
+        allow_reentry=True
+    ))
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unknown_text_fallback))
 
