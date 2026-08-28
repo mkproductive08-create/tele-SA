@@ -462,7 +462,7 @@ def list_customers(username: str) -> list:
 def get_customer(username: str, cid: str) -> dict | None:
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, name, phone, type, gstin, balance, created_at FROM customers WHERE username = ? AND id = ?", (username.lower(), cid))
+        c.execute("SELECT id, name, phone, type, gstin, balance, extra_balance, created_at FROM customers WHERE username = ? AND id = ?", (username.lower(), cid))
         row = c.fetchone()
         return dict(row) if row else None
 
@@ -508,14 +508,14 @@ def update_customer_details(username: str, cid: str, name: str, phone: str, gsti
 def find_customer_by_name(username: str, name: str) -> dict | None:
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, name, phone, type, gstin, balance, created_at FROM customers WHERE username = ? AND LOWER(name) LIKE ?", (username.lower(), f"%{name.lower()}%"))
+        c.execute("SELECT id, name, phone, type, gstin, balance, extra_balance, created_at FROM customers WHERE username = ? AND LOWER(name) LIKE ?", (username.lower(), f"%{name.lower()}%"))
         row = c.fetchone()
         return dict(row) if row else None
 
 def find_customer_by_exact_name(username: str, name: str) -> dict | None:
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, name, phone, type, gstin, balance, created_at FROM customers WHERE username = ? AND LOWER(name) = ?", (username, name.lower()))
+        c.execute("SELECT id, name, phone, type, gstin, balance, extra_balance, created_at FROM customers WHERE username = ? AND LOWER(name) = ?", (username, name.lower()))
         row = c.fetchone()
         return dict(row) if row else None
 
