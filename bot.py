@@ -48,13 +48,25 @@ async def send(update: Update, text: str, keyboard=None, parse_mode="Markdown"):
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = context.user_data.get("username")
     text     = db.msg(username, "cancelled") if username else "❌ Cancelled."
-    context.user_data.clear()
-    if username:
-        context.user_data["username"] = username
+    safe_clear(context)
     await send(update, text)
     if username:
         await show_main_menu(update, context)
     return ConversationHandler.END
+
+def safe_clear(context: ContextTypes.DEFAULT_TYPE):
+    """Clears context.user_data but preserves essential state."""
+    username = context.user_data.get("username")
+    temp_lang = context.user_data.get("temp_lang")
+    language = context.user_data.get("language")
+    context.user_data.clear()
+    if username:
+        context.user_data["username"] = username
+    if temp_lang:
+        context.user_data["temp_lang"] = temp_lang
+    if language:
+        context.user_data["language"] = language
+
 
 def get_user(context) -> str | None:
     return context.user_data.get("username")
@@ -97,12 +109,17 @@ def auth_required(func):
         if not username:
             await send(update, "🔒 Please /start to login.")
             return ConversationHandler.END
+
+        # Restore username into context if missing but they are logged in via DB
+        if not context.user_data.get("username"):
+            context.user_data["username"] = username
+
         if db.is_suspended(username):
             await send(update, "🚫 Your account has been suspended.")
             return ConversationHandler.END
         if db.should_reauth(username):
             db.logout_user(username)
-            context.user_data.clear()
+            safe_clear(context)
             await send(update, db.msg(username, "monthly_reauth"))
             return ConversationHandler.END
         context.user_data["username"] = username
@@ -267,7 +284,7 @@ async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = get_user(context)
     db.logout_user(username)
     text = db.msg(username, "logged_out")
-    context.user_data.clear()
+    safe_clear(context)
     await send(update, text)
 
 
@@ -1171,8 +1188,7 @@ async def _save_transaction(update, context):
         label = db.msg(username, "they_owe_you") if bal > 0 else db.msg(username, "you_owe_them")
         await send(update, db.msg(username, "udhaar_balance", amount=f"{abs(bal):,.2f}", label=label))
 
-    context.user_data.clear()
-    context.user_data["username"] = username
+    safe_clear(context)
     await show_main_menu(update, context)
     return ConversationHandler.END
 
@@ -1684,8 +1700,7 @@ async def _nb_save(update, context):
 
     await send(update, bill_text)
 
-    context.user_data.clear()
-    context.user_data["username"] = username
+    safe_clear(context)
     await show_main_menu(update, context)
     return ConversationHandler.END
 
@@ -1914,12 +1929,13 @@ async def cp_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def interrupt_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = context.user_data.get("username")
-    context.user_data.clear()
-    if username:
-        context.user_data["username"] = username
+    safe_clear(context)
 
     cmd_text = update.message.text.split()[0]
     await send(update, f"⚠️ Interrupted. Your previous action was cancelled and data was wiped. Please tap {cmd_text} again to proceed.")
+
+    if username:
+        await show_main_menu(update, context)
 
     return ConversationHandler.END
 
