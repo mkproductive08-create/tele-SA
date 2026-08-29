@@ -2,7 +2,6 @@ import re
 import sys, os
 import psutil
 from datetime import timedelta
-import re
 from config import ADMIN_KEY, ADMIN_TELEGRAM_ID
 import string
 import random
