@@ -1597,6 +1597,9 @@ async def _nb_save(update, context):
     total_amount = 0.0
 
     # 1. Update stock and calculate subtotal
+    direction = engine.resolve_direction(username, customer["id"])
+    txn_type = direction["txn_type"]
+
     for item in items:
         product_name = item["item_name"]
         product = db.find_product_by_name(username, product_name)
@@ -1609,7 +1612,10 @@ async def _nb_save(update, context):
         item_total = float(qty) * float(price_per_unit)
         total_amount += item_total
 
-        db.update_stock(username, product["id"], -float(qty))
+        if txn_type == "income":
+            db.update_stock(username, product["id"], -float(qty))
+        else:
+            db.update_stock(username, product["id"], float(qty))
 
     # 2. Apply discount and extra balance
     after_discount = max(0.0, total_amount - discount)
@@ -1642,6 +1648,17 @@ async def _nb_save(update, context):
 
     if extra_balance_used > 0:
         db.update_customer_extra_balance(username, customer["id"], -extra_balance_used)
+        offset_txn = engine.build_transaction(
+            username=username,
+            amount=extra_balance_used,
+            description="Extra Balance Offset",
+            customer_id=customer["id"],
+            customer_name=customer["name"],
+            is_udhaar=False,
+            product_name="Offset",
+            quantity=0
+        )
+        db.add_transaction(username, offset_txn)
 
     # 5. Format Bill
     org = db.get_org(username)
