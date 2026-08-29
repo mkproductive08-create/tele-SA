@@ -476,9 +476,13 @@ def get_customer(username: str, cid: str) -> dict | None:
         row = c.fetchone()
         return dict(row) if row else None
 
+import re
+
 def add_customer(username: str, name: str, phone: str, ctype: str, gstin: str = "", balance: float = 0.0, extra_balance: float = 0.0, udhar_limit: float = 0.0) -> str:
     uname = username.lower()
-    base = name.lower().replace(" ", "_")
+    base = re.sub(r'[^a-z0-9_]', '', name.lower().replace(" ", "_"))
+    if not base:
+        base = "cust"
     cid = base
     i = 1
 

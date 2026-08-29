@@ -819,9 +819,9 @@ async def cu_type_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Store customer ids for matching later
     context.user_data["cu_list_ids"] = {}
 
-    for c in filtered_customers:
-        # Create a clean command string from the ID
-        cmd = f"/{c['id']}"
+    for i, c in enumerate(filtered_customers, 1):
+        # Create a safe command string using enumerate
+        cmd = f"/c_{i}"
         context.user_data["cu_list_ids"][cmd] = c['id']
         lines.append(f"{cmd} = {c['name']}")
 
@@ -2005,7 +2005,7 @@ async def show_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.message.edit_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
     else:
-        await send(update, msg, reply_markup=reply_markup)
+        await update.message.reply_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
     return ADMIN_PANEL
 
 async def admin_panel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2133,7 +2133,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(ConversationHandler(
-        entry_points=[CommandHandler("start", start), MessageHandler(filters.Regex(f"^{ADMIN_KEY}$"), admin_trigger)],
+        entry_points=[CommandHandler("start", start), MessageHandler(filters.Regex(f"^{re.escape(ADMIN_KEY)}$"), admin_trigger)],
         states={
             LANG_SELECT: [MessageHandler(filters.TEXT & ~filters.COMMAND, lang_select)],
             AUTH_CHOICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, auth_choice)],
