@@ -1,3 +1,4 @@
+import re
 import sys, os
 import psutil
 from datetime import timedelta
