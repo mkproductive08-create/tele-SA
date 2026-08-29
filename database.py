@@ -216,10 +216,20 @@ def _migrate_json_to_sqlite():
                     """, (cust_id, uname, cust.get("name"), cust.get("phone"), cust.get("type"), cust.get("gstin", ""), float(cust.get("balance", 0.0)), cust.get("created_at")))
 
                 for txn in c_data.get("transactions", []):
+                    def safe_float(val):
+                        try:
+                            return float(val) if val is not None else 0.0
+                        except ValueError:
+                            return 0.0
+
+                    float_amount = safe_float(txn.get("amount", 0.0))
+                    float_balance_delta = safe_float(txn.get("balance_delta", 0.0))
+                    float_pl_impact = safe_float(txn.get("pl_impact", 0.0))
+
                     c.execute("""
                         INSERT INTO transactions (id, username, date, amount, type, category, description, product, quantity, customer_id, customer_name, is_udhaar, status, balance_delta, pl_impact, created_at, settled_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (txn.get("id"), uname, txn.get("date"), float(txn.get("amount", 0.0)), txn.get("type"), txn.get("category"), txn.get("description"), txn.get("product"), txn.get("quantity"), txn.get("customer_id"), txn.get("customer_name"), 1 if txn.get("is_udhaar") else 0, txn.get("status"), float(txn.get("balance_delta", 0.0)), float(txn.get("pl_impact", 0.0)), txn.get("created_at"), txn.get("settled_at")))
+                    """, (txn.get("id"), uname, txn.get("date"), float_amount, txn.get("type"), txn.get("category"), txn.get("description"), txn.get("product"), txn.get("quantity"), txn.get("customer_id"), txn.get("customer_name"), 1 if txn.get("is_udhaar") else 0, txn.get("status"), float_balance_delta, float_pl_impact, txn.get("created_at"), txn.get("settled_at")))
 
                 for pid, p in c_data.get("inventory", {}).items():
                     c.execute("""

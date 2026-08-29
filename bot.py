@@ -1,6 +1,7 @@
 import sys, os
 import psutil
 from datetime import timedelta
+import re
 from config import ADMIN_KEY, ADMIN_TELEGRAM_ID
 import string
 import random
@@ -249,7 +250,7 @@ async def su_pass(update: Update, context: ContextTypes.DEFAULT_TYPE):
     m        = db.load_messages()[lang]
     password = update.message.text.strip()
 
-    if not (len(password) == 8 and password.isalnum() and any(c.isalpha() for c in password) and any(c.isdigit() for c in password)):
+    if not (len(password) >= 8 and password.isalnum() and any(c.isalpha() for c in password) and any(c.isdigit() for c in password)):
         await send(update, m["password_invalid_format"])
         return SU_PASS
 
@@ -1691,7 +1692,7 @@ async def _nb_save(update, context):
         item_total = float(item['quantity']) * float(item['price'])
         unit = item.get('unit')
         qty_str = f"{item['quantity']}{unit}" if unit else f"{item['quantity']}"
-        bill_text += f"{i}. {item['item_name']}    {qty_str}    ₹{item['price']}    ₹{item_total}\n"
+        bill_text += f"{i}. {item['item_name']}    {qty_str}    ₹{float(item['price']):.2f}    ₹{item_total:.2f}\n"
 
     bill_text += f"\nDiscounted Amount :- ₹{discount_applied}\n"
     bill_text += f"Old Extra Balance :- ₹{extra_balance_used}\n"
