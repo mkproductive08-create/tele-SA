@@ -34,7 +34,7 @@ TR_INLINE_CUST_PHONE, TR_INLINE_CUST_TYPE = 33, 34
 ST_NAME, ST_PHONE, ST_GST, ST_GSTIN, ST_CATEGORY = 40, 41, 42, 43, 44
 INV_CHOICE, INV_NAME, INV_STOCK = 50, 51, 52
 SETTLE_ID = 60
-NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING, NB_PAYMENT, NB_NOTES = 70, 71, 72, 73, 74, 75, 76
+NB_CUST_NAME, NB_NEW_PHONE, NB_NEW_TYPE, NB_INPUT, NB_MISSING, NB_DISCOUNT, NB_PAYMENT, NB_NOTES = 70, 71, 72, 73, 74, 75, 76, 77
 LD_CUST_NAME = 80
 CU_TYPE, CU_LIST, CU_DETAIL, CU_EDIT_CHOICE, CU_EDIT_FIELD = 100, 101, 102, 103, 104
 
@@ -1535,22 +1535,34 @@ async def nb_stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_main_menu(update, context)
         return ConversationHandler.END
 
-    settings = db.get_settings(username)
-    if settings.get("nb_payment_type", 1) == 1:
-        await send(update, "Select payment type:", [["Cash / रोख / नकद", "Udhaar / उधार"]])
-        return NB_PAYMENT
-    else:
-        context.user_data["nb_is_udhaar"] = False
-        return await _nb_check_notes(update, context)
+    await send(update, "Enter discount AMOUNT (and show physical button to skip):", [["Skip"]])
+    return NB_DISCOUNT
+
+async def nb_discount(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    discount = 0.0
+    if text.lower() != "skip":
+        try:
+            discount = float(text)
+        except ValueError:
+            discount = 0.0
+
+    context.user_data["nb_discount"] = discount
+    customer = context.user_data.get("nb_customer", {})
+    context.user_data["nb_old_extra_balance"] = customer.get("extra_balance", 0.0)
+
+    await send(update, "Select payment type:", [["Cash", "Online", "Udhaar"]])
+    return NB_PAYMENT
 
 async def nb_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    username = get_user(context)
     text = update.message.text.strip().lower()
 
     if "udhaar" in text or "उधार" in text:
-        context.user_data["nb_is_udhaar"] = True
+        context.user_data["nb_payment_type"] = "udhaar"
+    elif "online" in text:
+        context.user_data["nb_payment_type"] = "online"
     else:
-        context.user_data["nb_is_udhaar"] = False
+        context.user_data["nb_payment_type"] = "cash"
 
     return await _nb_check_notes(update, context)
 
@@ -1576,12 +1588,15 @@ async def _nb_save(update, context):
     username = get_user(context)
     items = context.user_data.get("nb_items", [])
     customer = context.user_data.get("nb_customer")
-    is_udhaar = context.user_data.get("nb_is_udhaar", False)
+    discount = context.user_data.get("nb_discount", 0.0)
+    old_extra_balance = context.user_data.get("nb_old_extra_balance", 0.0)
+    payment_type = context.user_data.get("nb_payment_type", "cash")
+    is_udhaar = "udhaar" in payment_type
     notes = context.user_data.get("nb_notes_text", "")
 
-    bill_lines = []
     total_amount = 0.0
 
+    # 1. Update stock and calculate subtotal
     for item in items:
         product_name = item["item_name"]
         product = db.find_product_by_name(username, product_name)
@@ -1591,37 +1606,66 @@ async def _nb_save(update, context):
 
         qty = item["quantity"]
         price_per_unit = item["price"]
-        item_total = qty * price_per_unit
+        item_total = float(qty) * float(price_per_unit)
         total_amount += item_total
-
-        bill_lines.append(f"{product_name.title()} ({qty}{item['unit']}) . . . ₹{item_total:,.2f}")
-
-        description = f"{product_name} {qty}{item['unit']}"
-        if notes:
-            description += f" - {notes}"
-
-        txn = engine.build_transaction(
-            username=username,
-            amount=item_total,
-            description=description,
-            customer_id=customer["id"],
-            customer_name=customer["name"],
-            is_udhaar=is_udhaar,
-            product_name=product_name,
-            quantity=float(qty)
-        )
-        db.add_transaction(username, txn)
-
-        if is_udhaar:
-            db.update_customer_balance(username, customer["id"], txn["balance_delta"])
 
         db.update_stock(username, product["id"], -float(qty))
 
-    bill_details = "\n".join(bill_lines)
-    if notes:
-        bill_details += f"\n\nNotes: {notes}"
+    # 2. Apply discount and extra balance
+    after_discount = max(0.0, total_amount - discount)
+    total_to_pay = max(0.0, after_discount - old_extra_balance)
 
-    await send(update, db.msg(username, "nb_bill_saved", bill_details=bill_details, total=f"{total_amount:,.2f}"))
+    discount_applied = total_amount - after_discount
+    extra_balance_used = after_discount - total_to_pay
+
+    # 3. Save a single summarized transaction
+    description = ", ".join(f"{item['item_name']} {item['quantity']}{item.get('unit', '')}" for item in items)
+    description += f" | Discount: {discount_applied} | Extra Bal Used: {extra_balance_used} | Payment: {payment_type.title()}"
+    if notes:
+        description += f" | Notes: {notes}"
+
+    txn = engine.build_transaction(
+        username=username,
+        amount=total_to_pay,
+        description=description,
+        customer_id=customer["id"],
+        customer_name=customer["name"],
+        is_udhaar=is_udhaar,
+        product_name="Bill",
+        quantity=1
+    )
+    db.add_transaction(username, txn)
+
+    # 4. Update Udhaar and Extra Balance
+    if is_udhaar:
+        db.update_customer_balance(username, customer["id"], txn["balance_delta"])
+
+    if extra_balance_used > 0:
+        db.update_customer_extra_balance(username, customer["id"], -extra_balance_used)
+
+    # 5. Format Bill
+    org = db.get_org(username)
+    org_name = org.get("name")
+    if not org_name:
+        org_name = username
+    org_name = org_name.upper()
+
+    bill_text = f"*{org_name}*\n"
+    bill_text += f"Billed to :- {customer['name']}\n"
+    bill_text += f"Date :- {datetime.now().strftime('%d-%m-%Y')}\n\n"
+
+    for i, item in enumerate(items, 1):
+        item_total = float(item['quantity']) * float(item['price'])
+        unit = item.get('unit')
+        qty_str = f"{item['quantity']}{unit}" if unit else f"{item['quantity']}"
+        bill_text += f"{i}. {item['item_name']}    {qty_str}    ₹{item['price']}    ₹{item_total}\n"
+
+    bill_text += f"\nDiscounted Amount :- ₹{discount_applied}\n"
+    bill_text += f"Old Extra Balance :- ₹{extra_balance_used}\n"
+    bill_text += "────────────────────────────────\n"
+    bill_text += f"Total to Pay :- ₹{total_to_pay}"
+
+    await send(update, bill_text)
 
     context.user_data.clear()
     context.user_data["username"] = username
@@ -2157,6 +2201,9 @@ def main():
             NB_NEW_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_new_type)],
             NB_INPUT:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_input)],
             NB_MISSING:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_missing)],
+            NB_DISCOUNT:  [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_discount)],
+            NB_PAYMENT:   [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_payment)],
+            NB_NOTES:     [MessageHandler(filters.TEXT & ~filters.COMMAND, nb_notes)],
 
         },
         fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.COMMAND, interrupt_handler)],
