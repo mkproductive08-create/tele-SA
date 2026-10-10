@@ -8,102 +8,7 @@ Last updated:16 May 2026 | Version: 4.0
 WHAT THIS IS
 A Telegram-based bookkeeping bot for small Indian shop owners. Built in Python using python-telegram-bot v20+. Runs on Termux (development) and Oracle Cloud AMD free tier (production). No external AI/LLM dependency — pure Python logic only.
 
-FILE STRUCTURE
-arc/
-├── bot.py          # Telegram interface — all user interaction, conversation flows
-├── engine.py       # Business logic — parsing, accounting, reports
-├── database.py     # All read/write operations — single source of truth for data
-├── rules.json      # Keyword lists for expense/income categorization
-├── messages.json   # All bot messages in 3 languages: en, hi, mr
-├── config.py       # BOT_TOKEN only — no OWNER_ID (removed in v3)
-└── data/
-    ├── users.json          # All user accounts, passwords (hashed), language, telegram_id
-    └── clients/
-        └── username.json   # One file per user — their org, customers, transactions, inventory
-HOW THE FILES CONNECT
-bot.py
-  ↓ calls
-database.py  ←→  data/users.json
-                 data/clients/username.json
-  ↓ also calls
-engine.py
-  ↓ calls
-database.py (for customer lookup, product lookup)
-  ↓ reads
-rules.json
-messages.json
-Critical rule: bot.py never reads JSON directly. All data goes through database.py. Never bypass this.
-
-DATA MODEL
-users.json
-{
-  "users": {
-    "username": {
-      "username": "shopowner",
-      "phone": "9999999999",
-      "email": "x@x.com",
-      "password": "<sha256 hash>",
-      "language": "mr",
-      "created_at": "ISO datetime",
-      "last_login": "ISO datetime",
-      "telegram_id": 123456789
-    }
-  }
-}
-data/clients/username.json
-{
-  "organization": {
-    "name": "Patil Store",
-    "phone": "9999999999",
-    "gstin": "",
-    "setup_done": true
-  },
-  "customers": {
-    "customer_id": {
-      "name": "Rahul",
-      "phone": "9000000001",
-      "type": "buyer",
-      "gstin": "",
-      "balance": 500.0,
-      "created_at": "ISO datetime"
-    }
-  },
-  "transactions": [
-    {
-      "id": "TXN0001",
-      "date": "2026-05-19",
-      "amount": 500.0,
-      "type": "income",
-      "category": "sales",
-      "description": "paracetamol",
-      "product": "Paracetamol",
-      "quantity": 10,
-      "customer_id": "rahul",
-      "customer_name": "Rahul",
-      "is_udhaar": true,
-      "status": "pending",
-      "balance_delta": 500.0,
-      "pl_impact": 0.0,
-      "created_at": "ISO datetime"
-    }
-  ],
-  "inventory": {
-    "product_id": {
-      "name": "Paracetamol",
-      "stock": 90,
-      "added_at": "ISO datetime"
-    }
-  }
-}
-ACCOUNTING LOGIC — DO NOT CHANGE WITHOUT UNDERSTANDING
-Customer types:
-
-buyer = they buy from the shop → transaction is INCOME
-seller = shop buys from them → transaction is EXPENSE
-Balance field on customer:
-
-Positive = they owe the shop owner (udhaar receivable)
-Negative = shop owner owes them (udhaar payable)
+ — Negative = shop owner owes them (udhaar payable)
 Transaction status:
 
 settled = cash transaction, immediate P&L impact
@@ -175,5 +80,4 @@ Never hardcode message strings — use db.msg().
 Never reuse conversation state numbers.
 Never change the balance_delta logic without reading the accounting section above.
 When fixing a bug in one file, check if the same function is called in other files.
-After any change, check that all 3 files (bot, engine, database) still agree on function signatures.
-Test with: python3 -c "import ast; ast.parse(open('filename.py').read())" before declaring done.
+After any change, check that all 3 files (bot, engine, dat
